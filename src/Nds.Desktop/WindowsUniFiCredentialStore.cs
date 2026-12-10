@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -80,9 +81,10 @@ internal sealed class WindowsUniFiCredentialStore : IUniFiCredentialStore
         }
         finally
         {
-            Marshal.ZeroFreeHGlobal(blob);
-            Marshal.FreeHGlobal(target);
             CryptographicOperations.ZeroMemory(bytes);
+            Marshal.Copy(bytes, 0, blob, bytes.Length);
+            Marshal.FreeHGlobal(blob);
+            Marshal.FreeHGlobal(target);
         }
 
         return ValueTask.CompletedTask;

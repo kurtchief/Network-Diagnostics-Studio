@@ -137,7 +137,7 @@ public partial class UniFiSettingsDialog : Window
 
     private async void DisconnectClick(object sender, RoutedEventArgs e)
     {
-        if (MessageBox.Show(this, "Remove the saved UniFi address, site, and API key?", "Disconnect UniFi",
+        if (System.Windows.MessageBox.Show(this, "Remove the saved UniFi address, site, and API key?", "Disconnect UniFi",
                 MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
             return;
 
