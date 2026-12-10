@@ -4,8 +4,8 @@ The solution separates platform-neutral monitoring and analysis from Windows UI 
 
 - `Nds.Core`: domain records, interfaces, validation, incident analysis, and configuration contracts.
 - `Nds.Probes`: ICMP, DNS, TCP, and HTTPS implementations plus bounded scheduling.
-- `Nds.Storage`: versioned SQLite schema, retention, and durable event/incident persistence.
-- `Nds.Diagnostics`: local interface inventory, bounded diagnostics, and report exporters.
+- `Nds.Storage`: versioned SQLite schema (currently version 3), retention, and durable event/incident/device persistence.
+- `Nds.Diagnostics`: local adapter/route/neighbor inventory, explicitly bounded subnet discovery, and report exporters.
 - `Nds.Integrations`: opt-in UniFi and Hitron capability adapters.
 - `Nds.Agent`: standalone controller/agent process and durable sync API.
 - `Nds.Desktop`: Windows WPF dashboard.
@@ -16,3 +16,5 @@ The data flow is probes -> immutable timestamped samples -> SQLite -> incident c
 ## Runtime boundaries
 
 The core libraries target `net10.0` and have no Windows UI dependency. Only WPF and Windows service hosting target Windows. Network I/O always has timeouts and caller cancellation. Any task with unbounded result size is rejected at configuration boundaries. Simulation is a development/test source and is visibly identified in output.
+
+Subnet discovery is an operator-triggered service. It validates user authorization and requires the requested IPv4 CIDR to fit inside a prefix assigned to the selected local adapter, with a maximum of 256 addresses and concurrency of 32. Adapter inventory is broader than scanning: it can display IPv4/IPv6 addresses, but current discovery probes IPv4 ICMP only. The vendor database is empty unless the operator selects a local CSV.

@@ -30,7 +30,7 @@ The database defaults to `%LOCALAPPDATA%\NetworkDiagnosticsStudio\studio.db`. Us
 
 ## Design and security
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DESKTOP.md](docs/DESKTOP.md), [docs/PROBES.md](docs/PROBES.md), [docs/INCIDENTS.md](docs/INCIDENTS.md), [docs/SECURITY.md](docs/SECURITY.md), and the architecture decisions in [docs/adr](docs/adr/). Network scanning, packet capture, and performance testing are opt-in and scope-limited. UniFi and MoCA device details are only shown when capability checks or user configuration provide evidence.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DESKTOP.md](docs/DESKTOP.md), [docs/DISCOVERY.md](docs/DISCOVERY.md), [docs/PROBES.md](docs/PROBES.md), [docs/INCIDENTS.md](docs/INCIDENTS.md), [docs/SECURITY.md](docs/SECURITY.md), and the architecture decisions in [docs/adr](docs/adr/). Network scanning, packet capture, and performance testing are opt-in and scope-limited. UniFi and MoCA device details are only shown when capability checks or user configuration provide evidence.
 
 ## Build outputs
 

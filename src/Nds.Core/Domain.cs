@@ -83,7 +83,12 @@ public sealed record DiagnosticRecord(Guid Id, Guid? IncidentId, string Kind, Da
     string Source, string PayloadJson);
 
 public sealed record DeviceProfile(string Id, string Name, string Kind, string? ParentId = null,
-    string? TopologySegment = null, bool IsManuallyAdded = false);
+    string? TopologySegment = null, bool IsManuallyAdded = false, string? IpAddress = null,
+    string? MacAddress = null, string? Manufacturer = null, string? ConnectionType = null,
+    bool IsDiscovered = false)
+{
+    public string SourceLabel => IsManuallyAdded ? "Manual" : IsDiscovered ? "Local discovery" : "Imported / unknown";
+}
 
 public sealed record IncidentEvidence(string Description, string Source, DateTimeOffset TimestampUtc,
     bool SupportsHypothesis);
@@ -121,6 +126,9 @@ public interface IEventStore
         CancellationToken cancellationToken = default);
     Task SaveIncidentAsync(IncidentRecord incident, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<IncidentRecord>> GetIncidentsAsync(CancellationToken cancellationToken = default);
+    Task SaveDeviceAsync(DeviceProfile device, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<DeviceProfile>> GetDevicesAsync(CancellationToken cancellationToken = default);
+    Task<bool> DeleteDeviceAsync(string id, CancellationToken cancellationToken = default);
 }
 
 public static class NetworkAddressRules

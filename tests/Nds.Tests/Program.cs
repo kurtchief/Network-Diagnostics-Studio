@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using Microsoft.Data.Sqlite;
 using Nds.Core;
+using Nds.Diagnostics;
 using Nds.Probes;
 using Nds.Storage;
 
@@ -14,7 +15,11 @@ var tests = new (string Name, Func<Task> Run)[]
     ("HTTPS connection error", HttpsConnectionError),
     ("scheduler cancellation and fault isolation", SchedulerCancellation),
     ("SQLite persistence, migration, restart, retention, and backup", StorageRoundTrip),
+    ("legacy device schema migration and topology storage", DeviceSchemaMigration),
     ("SQLite lock timeout is bounded", StorageLockBehavior),
+    ("network inventory parsers and graceful warnings", NetworkInventoryFixtures),
+    ("authorized subnet discovery bounds and local scope", BoundedSubnetDiscovery),
+    ("vendor dataset and topology validation", VendorAndTopologyValidation),
     ("incident scenarios, dedupe, recovery, and context", IncidentScenarios),
     ("incident state survives coordinator restart", IncidentCoordinatorRestart)
 };
@@ -109,7 +114,8 @@ static async Task StorageRoundTrip()
     var oldSample = ProbeSample.Create(target, "agent-a", timestamp.AddDays(-60), true, 10);
     await store.SaveSampleAsync(oldSample);
     await store.SaveIncidentAsync(incident);
-    await store.SaveDeviceAsync(new DeviceProfile("device-a", "Manual AP", "access-point", TopologySegment: "MoCA", IsManuallyAdded: true));
+    await store.SaveDeviceAsync(new DeviceProfile("device-a", "Manual AP", "access-point", TopologySegment: "MoCA",
+        IsManuallyAdded: true, IpAddress: "192.168.1.2", MacAddress: "aabbccddeeff", Manufacturer: "User dataset", ConnectionType: "wired"));
     await store.SaveAgentAsync(new AgentRecord("agent-a", "wired monitor", null, timestamp, 12.5, "online"));
     await store.SaveDiagnosticAsync(new DiagnosticRecord(Guid.NewGuid(), incident.Id, "route", timestamp, "test", "{}"));
     await store.SaveConfigurationAsync("monitoring", "{\"enabled\":true}");
@@ -133,10 +139,115 @@ static async Task StorageRoundTrip()
     Equal(IncidentSegment.WanOrUpstream, incidents[0].Analysis.Segment);
     Equal(IncidentSamplePhase.During, incidents[0].ContextSnapshots![0].Phase);
     True(File.Exists(backupPath), "Database backup was not created.");
+    var devices = await restarted.GetDevicesAsync();
+    Equal(1, devices.Count);
+    Equal("AA:BB:CC:DD:EE:FF", devices[0].MacAddress);
+    Equal("User dataset", devices[0].Manufacturer);
+    Equal("Manual", devices[0].SourceLabel);
     await restarted.PruneSamplesAsync(timestamp.AddSeconds(1));
     Equal(0, (await restarted.GetSamplesAsync(timestamp.AddMinutes(-1), timestamp.AddMinutes(1))).Count);
     SqliteConnection.ClearAllPools();
     Directory.Delete(folder, recursive: true);
+}
+
+static async Task DeviceSchemaMigration()
+{
+    var folder = Path.Combine(Path.GetTempPath(), "nds-device-migration", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(folder);
+    var database = Path.Combine(folder, "legacy.db");
+    await using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = database }.ToString()))
+    {
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "CREATE TABLE devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, parent_id TEXT NULL, topology_segment TEXT NULL, is_manual INTEGER NOT NULL, updated_utc TEXT NOT NULL); INSERT INTO devices VALUES ('legacy-device','Legacy AP','access-point',NULL,'MoCA',0,'2026-01-01T00:00:00Z'); PRAGMA user_version=1;";
+        await command.ExecuteNonQueryAsync();
+    }
+    var store = new SqliteEventStore(database);
+    await store.InitializeAsync();
+    var preserved = (await store.GetDevicesAsync()).Single();
+    Equal("Legacy AP", preserved.Name);
+    Equal("MoCA", preserved.TopologySegment);
+    Equal("Imported / unknown", preserved.SourceLabel);
+    await store.SaveDeviceAsync(new DeviceProfile("ap", "AP", "access-point", IpAddress: "192.168.1.5", MacAddress: "00-11-22-33-44-55"));
+    var migrated = (await store.GetDevicesAsync()).Single(device => device.Id == "ap");
+    Equal("00:11:22:33:44:55", migrated.MacAddress);
+    Equal("192.168.1.5", migrated.IpAddress);
+    await store.SaveDeviceAsync(new DeviceProfile("scan", "Found device", "network-device", IpAddress: "192.168.1.6", IsDiscovered: true));
+    Equal("Local discovery", (await store.GetDevicesAsync()).Single(device => device.Id == "scan").SourceLabel);
+    await store.SaveDeviceAsync(new DeviceProfile("client", "Client", "workstation", ParentId: "ap"));
+    await ThrowsAsync<InvalidOperationException>(() => store.DeleteDeviceAsync("ap"));
+    True(await store.DeleteDeviceAsync("client"), "Existing device was not deleted.");
+    True(await store.DeleteDeviceAsync("ap"), "Parent device was not deleted after its child was removed.");
+    SqliteConnection.ClearAllPools();
+    Directory.Delete(folder, recursive: true);
+}
+
+static async Task NetworkInventoryFixtures()
+{
+    var windowsRoutes = "IPv4 Route Table\r\nNetwork Destination        Netmask          Gateway       Interface  Metric\r\n0.0.0.0                    0.0.0.0       192.168.4.1   192.168.4.20    25\r\n192.168.4.0                255.255.255.0 On-link       192.168.4.20   281";
+    var routes = SystemNetworkInventorySource.ParseWindowsRoutes(windowsRoutes);
+    Equal(2, routes.Count);
+    Equal("0.0.0.0/0", routes[0].DestinationPrefix);
+    Equal("192.168.4.1", routes[0].NextHop);
+    Equal("192.168.4.0/24", routes[1].DestinationPrefix);
+    Equal("0.0.0.0", routes[1].NextHop);
+    var neighbors = SystemNetworkInventorySource.ParseWindowsNeighbors("Interface: 192.168.4.20 --- 0x7\r\n  Internet Address      Physical Address      Type\r\n  192.168.4.1           aa-bb-cc-dd-ee-ff     dynamic");
+    Equal(1, neighbors.Count);
+    Equal("AA:BB:CC:DD:EE:FF", neighbors[0].MacAddress);
+    var linuxRoutes = SystemNetworkInventorySource.ParseIpRoutes("default via 10.0.0.1 dev eth0 metric 100\n10.0.0.0/24 dev eth0 proto kernel");
+    Equal(2, linuxRoutes.Count);
+    Equal("eth0", linuxRoutes[0].InterfaceId);
+    var inventory = new NetworkInventoryService(new FixtureInventory(
+        routeWarning: "Routes unavailable", neighborWarning: "Neighbor cache unavailable"));
+    var snapshot = await inventory.CaptureAsync();
+    Equal(1, snapshot.Adapters.Count);
+    Equal(2, snapshot.Warnings.Count);
+}
+
+static async Task BoundedSubnetDiscovery()
+{
+    var inventory = new FixtureInventory();
+    var probe = new RecordingIcmpProbe(address => address.EndsWith(".1", StringComparison.Ordinal));
+    var resolver = new FixtureReverseDnsResolver("gateway.local");
+    var scanner = new SubnetDiscoveryService(inventory, probe, resolver);
+    var discovered = await scanner.ScanAsync(new SubnetScanRequest("lan-fixture", "192.168.42.0/30", UserAuthorized: true,
+        MaximumHosts: 8, MaximumConcurrency: 1, Timeout: TimeSpan.FromMilliseconds(300)));
+    Equal(2, discovered.Count);
+    Equal(2, probe.RequestCount);
+    Equal(1, probe.MaxConcurrent);
+    True(discovered.Single(host => host.Responded).HostName == "gateway.local", "Reverse DNS fixture was not attached to the responding host.");
+    Equal("AA:BB:CC:DD:EE:FF", discovered.Single(host => host.Responded).MacAddress);
+    await ThrowsAsync<InvalidOperationException>(() => scanner.ScanAsync(new SubnetScanRequest("lan-fixture", "192.168.42.0/30", UserAuthorized: false)));
+    await ThrowsAsync<InvalidOperationException>(() => scanner.ScanAsync(new SubnetScanRequest("lan-fixture", "8.8.8.0/30", UserAuthorized: true)));
+    await ThrowsAsync<ArgumentOutOfRangeException>(() => scanner.ScanAsync(new SubnetScanRequest("lan-fixture", "192.168.42.0/23", UserAuthorized: true)));
+    Throws<ArgumentOutOfRangeException>(() => new SubnetScanRequest("lan-fixture", "192.168.42.0/24", true, MaximumConcurrency: 33).Validate());
+    using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(20));
+    var cancellableScanner = new SubnetDiscoveryService(inventory, new SlowDiscoveryProbe(), resolver);
+    await ThrowsAsync<OperationCanceledException>(() => cancellableScanner.ScanAsync(
+        new SubnetScanRequest("lan-fixture", "192.168.42.0/30", UserAuthorized: true), cancellation.Token));
+}
+
+static async Task VendorAndTopologyValidation()
+{
+    var path = Path.Combine(Path.GetTempPath(), $"nds-vendors-{Guid.NewGuid():N}.csv");
+    await File.WriteAllTextAsync(path, "OUI,Vendor\nAA-BB-CC,Example Networks\n");
+    var vendors = await OuiVendorDatabase.LoadCsvAsync(path);
+    Equal(1, vendors.Count);
+    Equal("Example Networks", vendors.Find("aa:bb:cc:11:22:33"));
+    Equal<string?>(null, vendors.Find("00:00:00:00:00:00"));
+    await File.WriteAllTextAsync(path, "Registry,Assignment,Organization Name\nMA-L,AA-BB-CC,\"Example Vendor, Inc.\"\n");
+    vendors = await OuiVendorDatabase.LoadCsvAsync(path);
+    Equal("Example Vendor, Inc.", vendors.Find("AA:BB:CC:11:22:33"));
+    File.Delete(path);
+    var devices = new[]
+    {
+        new DeviceProfile("router", "Router", "gateway"),
+        new DeviceProfile("ap", "Access point", "access-point", ParentId: "router", MacAddress: "aabbccddeeff")
+    };
+    Equal(2, TopologyValidator.Validate(devices).Count);
+    Throws<ArgumentException>(() => TopologyValidator.Validate([devices[0], devices[1] with { ParentId = "missing" }]));
+    Throws<ArgumentException>(() => TopologyValidator.Validate([devices[0] with { ParentId = "ap" }, devices[1] with { ParentId = "router" }]));
+    Throws<FormatException>(() => TopologyValidator.Validate([devices[0] with { IpAddress = "not-an-ip" }]));
 }
 
 static async Task StorageLockBehavior()
@@ -284,4 +395,61 @@ sealed class ThrowingProbe : IProbe
     public ProbeKind Kind => ProbeKind.Dns;
     public Task<ProbeResult> ExecuteAsync(MonitorTarget target, TimeSpan timeout, CancellationToken cancellationToken) =>
         throw new InvalidOperationException("fixture probe exception");
+}
+
+sealed class FixtureInventory(string? routeWarning = null, string? neighborWarning = null) : INetworkInventorySource
+{
+    public IReadOnlyList<NetworkAdapterSnapshot> GetAdapters() =>
+    [
+        new NetworkAdapterSnapshot("lan-fixture", "Fixture LAN", "Loopback test adapter", "Ethernet", "Up", "00:11:22:33:44:55",
+            [new InterfaceAddress("192.168.42.2", 24)], ["192.168.42.1"], ["192.168.42.1"])
+    ];
+    public Task<InventoryReadResult<RouteSnapshot>> GetRoutesAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(new InventoryReadResult<RouteSnapshot>([], routeWarning));
+    public Task<InventoryReadResult<NeighborSnapshot>> GetNeighborsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(new InventoryReadResult<NeighborSnapshot>(
+            [new NeighborSnapshot("192.168.42.1", "AA:BB:CC:DD:EE:FF", "reachable", "lan-fixture")], neighborWarning));
+}
+
+sealed class RecordingIcmpProbe(Func<string, bool> success) : IProbe
+{
+    private int _requestCount;
+    private int _inFlight;
+    private int _maxConcurrent;
+    public ProbeKind Kind => ProbeKind.Icmp;
+    public int RequestCount => _requestCount;
+    public int MaxConcurrent => _maxConcurrent;
+
+    public async Task<ProbeResult> ExecuteAsync(MonitorTarget target, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        Interlocked.Increment(ref _requestCount);
+        var active = Interlocked.Increment(ref _inFlight);
+        int observed;
+        do
+        {
+            observed = _maxConcurrent;
+            if (active <= observed) break;
+        } while (Interlocked.CompareExchange(ref _maxConcurrent, active, observed) != observed);
+        try
+        {
+            await Task.Delay(15, cancellationToken);
+            return success(target.Host) ? ProbeResult.Success(1.5) : ProbeResult.Failure("timeout", "fixture host did not respond");
+        }
+        finally { Interlocked.Decrement(ref _inFlight); }
+    }
+}
+
+sealed class FixtureReverseDnsResolver(string? hostName) : IReverseDnsResolver
+{
+    public Task<string?> ResolveAsync(IPAddress address, CancellationToken cancellationToken) => Task.FromResult(hostName);
+}
+
+sealed class SlowDiscoveryProbe : IProbe
+{
+    public ProbeKind Kind => ProbeKind.Icmp;
+    public async Task<ProbeResult> ExecuteAsync(MonitorTarget target, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+        return ProbeResult.Success(0);
+    }
 }

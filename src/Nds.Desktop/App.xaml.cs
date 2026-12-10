@@ -5,6 +5,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Nds.Core;
 using Nds.Desktop;
+using Nds.Diagnostics;
 using Nds.Probes;
 using Nds.Storage;
 
@@ -33,12 +34,18 @@ public partial class App : System.Windows.Application
                     services.AddSingleton<IncidentAnalyzer>();
                     services.AddSingleton<IncidentCorrelator>();
                     services.AddSingleton<IncidentStoreCoordinator>();
-                    services.AddSingleton<IProbe, IcmpProbe>();
+                    services.AddSingleton<INetworkInventorySource, SystemNetworkInventorySource>();
+                    services.AddSingleton<NetworkInventoryService>();
+                    services.AddSingleton<IcmpProbe>();
+                    services.AddSingleton<SubnetDiscoveryService>(provider => new SubnetDiscoveryService(
+                        provider.GetRequiredService<INetworkInventorySource>(), provider.GetRequiredService<IcmpProbe>()));
+                    services.AddSingleton<IProbe>(provider => provider.GetRequiredService<IcmpProbe>());
                     services.AddSingleton<IProbe, DnsProbe>();
                     services.AddSingleton<IProbe, TcpProbe>();
                     services.AddSingleton<IProbe, HttpsProbe>();
                     services.AddSingleton<IProbeScheduler, ProbeScheduler>();
                     services.AddSingleton<DashboardViewModel>();
+                    services.AddSingleton<TopologyViewModel>();
                     services.AddSingleton<MainWindow>();
                 }).Build();
             await _host.StartAsync();

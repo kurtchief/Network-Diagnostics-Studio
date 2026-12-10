@@ -66,7 +66,7 @@
                     <Button Content="◉   Overview" Style="{StaticResource NavButton}" Tag="0" Click="NavigateClick" Foreground="{DynamicResource TextBrush}" Background="{DynamicResource SurfaceBrush}"/>
                     <Button Content="◷   Incidents" Style="{StaticResource NavButton}" Tag="1" Click="NavigateClick"/>
                     <Button Content="⌁   Targets" Style="{StaticResource NavButton}" Tag="2" Click="NavigateClick"/>
-                    <Button Content="◇   Topology" Style="{StaticResource NavButton}" IsEnabled="False" ToolTip="Local discovery arrives in milestone M5"/>
+                    <Button Content="◇   Topology" Style="{StaticResource NavButton}" Tag="3" Click="NavigateClick"/>
                     <Button Content="⌕   Diagnostics" Style="{StaticResource NavButton}" IsEnabled="False" ToolTip="Incident diagnostics arrive in milestone M6"/>
                 </StackPanel>
                 <Border Grid.Row="2" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="12" Padding="14">
@@ -308,6 +308,103 @@
                             </Grid>
                         </Border>
                     </Grid>
+                </TabItem>
+                <TabItem x:Name="TopologyTab" Header="Topology">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Margin="4,18,4,8">
+                            <Border Style="{StaticResource CardBorder}" Padding="22" Margin="0,0,0,15">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <StackPanel>
+                                            <TextBlock Text="Local discovery" FontSize="18" FontWeight="SemiBold"/>
+                                            <TextBlock Text="Adapter, route, DNS and neighbor details are read locally. Scanning is opt-in and restricted to the selected adapter's IPv4 subnet." FontSize="11" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                        </StackPanel>
+                                        <Button Content="↻  Refresh inventory" DockPanel.Dock="Right" Style="{StaticResource SecondaryButton}" Command="{Binding RefreshCommand}"/>
+                                    </DockPanel>
+                                    <Grid Margin="0,14,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                        <StackPanel><TextBlock Text="LOCAL INTERFACE" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,6"/>
+                                            <ComboBox ItemsSource="{Binding Adapters}" SelectedItem="{Binding SelectedAdapter}" DisplayMemberPath="Name" Style="{StaticResource InputCombo}"/>
+                                            <TextBlock Text="{Binding SelectedAdapterDescription}" FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="0,6,0,0" TextWrapping="Wrap"/></StackPanel>
+                                        <StackPanel Grid.Column="2"><TextBlock Text="IPv4 DISCOVERY SCOPE (MAX 256 HOSTS)" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,6"/>
+                                            <TextBox Text="{Binding ScanCidrText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource InputBox}"/></StackPanel>
+                                    </Grid>
+                                    <StackPanel Orientation="Horizontal" Margin="0,13,0,0" VerticalAlignment="Center">
+                                        <CheckBox IsChecked="{Binding UserAuthorizedScan}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <TextBlock Text="I am authorized to discover devices on this selected local subnet." FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                        <Button Content="Discover devices" Style="{StaticResource PrimaryButton}" Command="{Binding ScanCommand}" Margin="20,0,0,0"/>
+                                        <Button Content="Cancel" Style="{StaticResource SecondaryButton}" Command="{Binding CancelScanCommand}" Margin="8,0,0,0"/>
+                                        <Button Content="Load OUI CSV" Style="{StaticResource SecondaryButton}" Click="LoadVendorDatasetClick" Margin="8,0,0,0"/>
+                                        <TextBlock Text="{Binding VendorCount, StringFormat='OUI entries: {0:N0}'}" FontSize="10" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                                    </StackPanel>
+                                    <TextBlock Text="{Binding StatusText}" FontSize="11" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="0,12,0,0"/>
+                                    <TextBlock Text="ICMP-only discovery may miss sleeping devices or hosts that block ping. No scan runs until you select a subnet, confirm authorization and start it." FontSize="10" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="0,7,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource CardBorder}" Padding="18" Margin="0,0,0,15">
+                                <StackPanel>
+                                    <TextBlock Text="Topology map" FontSize="17" FontWeight="SemiBold"/>
+                                    <TextBlock Text="Solid lines show manually assigned parent links. Green labels are manually entered devices; cyan labels were found by local ICMP discovery." FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="0,3,0,9"/>
+                                    <local:TopologyGraph Devices="{Binding DeviceProfiles}" MinHeight="160"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource CardBorder}" Padding="18" Margin="0,0,0,15">
+                                <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="220"/></Grid.RowDefinitions>
+                                    <DockPanel Margin="0,0,0,12">
+                                        <StackPanel><TextBlock Text="Devices" FontSize="17" FontWeight="SemiBold"/>
+                                            <TextBlock Text="Edit parent links and segments to document the physical and wireless path." FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="0,3,0,0"/></StackPanel>
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                            <Button Content="Add device" Style="{StaticResource PrimaryButton}" Click="AddDeviceClick"/>
+                                            <Button Content="Edit selected" Style="{StaticResource SecondaryButton}" Click="EditDeviceClick" Margin="8,0,0,0"/>
+                                            <Button Content="Remove" Style="{StaticResource SecondaryButton}" Click="RemoveDeviceClick" Margin="8,0,0,0"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <DataGrid x:Name="DevicesGrid" Grid.Row="1" ItemsSource="{Binding Devices}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" CanUserResizeRows="False"
+                                              HeadersVisibility="Column" GridLinesVisibility="None" Background="Transparent" Foreground="{DynamicResource TextBrush}" RowBackground="{DynamicResource SurfaceBrush}"
+                                              AlternatingRowBackground="{DynamicResource SurfaceAltBrush}" BorderThickness="0" ColumnHeaderStyle="{StaticResource GridHeader}">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="NAME" Binding="{Binding Name}" Width="*"/>
+                                            <DataGridTextColumn Header="TYPE" Binding="{Binding Kind}" Width="140"/>
+                                            <DataGridTextColumn Header="IP ADDRESS" Binding="{Binding IpAddress}" Width="140"/>
+                                            <DataGridTextColumn Header="MAC ADDRESS" Binding="{Binding MacAddress}" Width="175"/>
+                                            <DataGridTextColumn Header="MANUFACTURER" Binding="{Binding Manufacturer}" Width="*"/>
+                                            <DataGridTextColumn Header="PARENT" Binding="{Binding ParentId}" Width="140"/>
+                                            <DataGridTextColumn Header="SOURCE" Binding="{Binding SourceLabel}" Width="130"/>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </Grid>
+                            </Border>
+                            <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                <Border Style="{StaticResource CardBorder}" Padding="18">
+                                    <StackPanel>
+                                        <TextBlock Text="Routes and local DNS" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                        <DataGrid ItemsSource="{Binding Routes}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" HeadersVisibility="Column" GridLinesVisibility="None" Height="180"
+                                                  Background="Transparent" Foreground="{DynamicResource TextBrush}" RowBackground="{DynamicResource SurfaceBrush}" AlternatingRowBackground="{DynamicResource SurfaceAltBrush}" BorderThickness="0" ColumnHeaderStyle="{StaticResource GridHeader}">
+                                            <DataGrid.Columns><DataGridTextColumn Header="DESTINATION" Binding="{Binding DestinationPrefix}" Width="*"/><DataGridTextColumn Header="NEXT HOP" Binding="{Binding NextHop}" Width="*"/><DataGridTextColumn Header="INTERFACE" Binding="{Binding InterfaceId}" Width="*"/><DataGridTextColumn Header="METRIC" Binding="{Binding Metric}" Width="70"/></DataGrid.Columns>
+                                        </DataGrid>
+                                    </StackPanel>
+                                </Border>
+                                <Border Grid.Column="2" Style="{StaticResource CardBorder}" Padding="18">
+                                    <StackPanel>
+                                        <TextBlock Text="ARP / neighbor cache" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                        <DataGrid ItemsSource="{Binding Neighbors}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" HeadersVisibility="Column" GridLinesVisibility="None" Height="180"
+                                                  Background="Transparent" Foreground="{DynamicResource TextBrush}" RowBackground="{DynamicResource SurfaceBrush}" AlternatingRowBackground="{DynamicResource SurfaceAltBrush}" BorderThickness="0" ColumnHeaderStyle="{StaticResource GridHeader}">
+                                            <DataGrid.Columns><DataGridTextColumn Header="IP ADDRESS" Binding="{Binding IpAddress}" Width="*"/><DataGridTextColumn Header="MAC ADDRESS" Binding="{Binding MacAddress}" Width="*"/><DataGridTextColumn Header="STATE" Binding="{Binding State}" Width="110"/></DataGrid.Columns>
+                                        </DataGrid>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                            <Border Style="{StaticResource CardBorder}" Padding="18" Margin="0,15,0,0">
+                                <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="180"/></Grid.RowDefinitions>
+                                    <StackPanel Margin="0,0,0,10"><TextBlock Text="Most recent local discovery pass" FontSize="16" FontWeight="SemiBold"/>
+                                        <TextBlock Text="Only IP addresses that responded appear in the topology; this table also lists non-responding scoped addresses for transparency." FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="0,3,0,0"/></StackPanel>
+                                    <DataGrid Grid.Row="1" ItemsSource="{Binding ScanResults}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" HeadersVisibility="Column" GridLinesVisibility="None"
+                                              Background="Transparent" Foreground="{DynamicResource TextBrush}" RowBackground="{DynamicResource SurfaceBrush}" AlternatingRowBackground="{DynamicResource SurfaceAltBrush}" BorderThickness="0" ColumnHeaderStyle="{StaticResource GridHeader}">
+                                        <DataGrid.Columns><DataGridTextColumn Header="IP ADDRESS" Binding="{Binding IpAddress}" Width="*"/><DataGridTextColumn Header="HOSTNAME" Binding="{Binding HostName}" Width="*"/><DataGridTextColumn Header="RESPONSE" Binding="{Binding Responded}" Width="110"/><DataGridTextColumn Header="LATENCY" Binding="{Binding LatencyMs, StringFormat='{}{0:0.0} ms'}" Width="110"/><DataGridTextColumn Header="MAC ADDRESS" Binding="{Binding MacAddress}" Width="*"/><DataGridTextColumn Header="VENDOR" Binding="{Binding Manufacturer}" Width="*"/></DataGrid.Columns>
+                                    </DataGrid>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
                 </TabItem>
             </TabControl>
         </Grid>

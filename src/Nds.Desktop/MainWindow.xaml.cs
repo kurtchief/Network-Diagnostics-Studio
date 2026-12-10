@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using Nds.Core;
 using Forms = System.Windows.Forms;
 using WpfButton = System.Windows.Controls.Button;
 
@@ -10,14 +11,17 @@ namespace Nds.Desktop;
 public partial class MainWindow : Window
 {
     private readonly DashboardViewModel _viewModel;
+    private readonly TopologyViewModel _topologyViewModel;
     private readonly Forms.NotifyIcon _trayIcon;
     private bool _isClosing;
 
-    public MainWindow(DashboardViewModel viewModel)
+    public MainWindow(DashboardViewModel viewModel, TopologyViewModel topologyViewModel)
     {
         InitializeComponent();
         _viewModel = viewModel;
+        _topologyViewModel = topologyViewModel;
         DataContext = viewModel;
+        TopologyTab.DataContext = topologyViewModel;
         _trayIcon = CreateTrayIcon();
         StateChanged += WindowStateChanged;
     }
@@ -30,6 +34,7 @@ public partial class MainWindow : Window
             System.Windows.MessageBox.Show(this, $"Local monitoring data could not be opened.\n\n{ex.Message}",
                 "Storage unavailable", MessageBoxButton.OK, MessageBoxImage.Error);
         }
+        await _topologyViewModel.InitializeAsync();
     }
 
     private void NavigateClick(object sender, RoutedEventArgs e)
@@ -41,6 +46,58 @@ public partial class MainWindow : Window
     }
 
     private void IncidentsClick(object sender, RoutedEventArgs e) => ContentTabs.SelectedIndex = 1;
+
+    private async void LoadVendorDatasetClick(object sender, RoutedEventArgs e)
+    {
+        using var dialog = new Forms.OpenFileDialog
+        {
+            Title = "Select a user-supplied MAC vendor CSV",
+            Filter = "CSV files (*.csv)|*.csv|All files (*.*)|*.*",
+            CheckFileExists = true,
+            Multiselect = false
+        };
+        if (dialog.ShowDialog() != Forms.DialogResult.OK) return;
+        try { await _topologyViewModel.LoadVendorDatasetAsync(dialog.FileName); }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show(this, ex.Message, "Vendor dataset could not be loaded", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private async void AddDeviceClick(object sender, RoutedEventArgs e) => await EditDeviceAsync(null);
+
+    private async void EditDeviceClick(object sender, RoutedEventArgs e)
+    {
+        if (DevicesGrid.SelectedItem is DeviceProfile selected) await EditDeviceAsync(selected);
+        else System.Windows.MessageBox.Show(this, "Select a device to edit.", "Topology", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private async Task EditDeviceAsync(DeviceProfile? existing)
+    {
+        var dialog = new AddDeviceDialog(_topologyViewModel.Devices.ToArray(), existing) { Owner = this };
+        if (dialog.ShowDialog() != true || dialog.Device is null) return;
+        try { await _topologyViewModel.SaveDeviceAsync(dialog.Device); }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show(this, ex.Message, "Device was not saved", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private async void RemoveDeviceClick(object sender, RoutedEventArgs e)
+    {
+        if (DevicesGrid.SelectedItem is not DeviceProfile selected)
+        {
+            System.Windows.MessageBox.Show(this, "Select a device to remove.", "Topology", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        if (System.Windows.MessageBox.Show(this, $"Remove {selected.Name} from the local topology?", "Remove device",
+                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        try { await _topologyViewModel.DeleteDeviceAsync(selected); }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show(this, ex.Message, "Device was not removed", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
 
     private async void AddTargetClick(object sender, RoutedEventArgs e)
     {
