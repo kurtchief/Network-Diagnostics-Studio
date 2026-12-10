@@ -8,6 +8,8 @@ public sealed class IncidentStoreCoordinator(IEventStore store, IncidentCorrelat
     private readonly SemaphoreSlim _gate = new(1, 1);
     private bool _initialized;
 
+    public IReadOnlyList<IncidentRecord> Incidents => correlator.Incidents;
+
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);

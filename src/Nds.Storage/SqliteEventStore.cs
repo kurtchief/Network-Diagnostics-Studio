@@ -211,6 +211,16 @@ public sealed class SqliteEventStore : IEventStore
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<string?> GetConfigurationAsync(string key, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT value_json FROM configuration WHERE key=$key;";
+        command.Parameters.AddWithValue("$key", key);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
+    }
+
     public async Task EnqueueAgentBatchAsync(Guid id, DateTimeOffset createdUtc, string payloadJson,
         CancellationToken cancellationToken = default)
     {

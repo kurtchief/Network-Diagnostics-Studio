@@ -9,6 +9,7 @@
     <Project Path="src/Nds.Storage/Nds.Storage.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Nds.Desktop.Tests/Nds.Desktop.Tests.csproj" />
     <Project Path="tests/Nds.Tests/Nds.Tests.csproj" />
   </Folder>
 </Solution>

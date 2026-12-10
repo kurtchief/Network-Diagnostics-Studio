@@ -20,6 +20,7 @@ jobs:
       - run: dotnet restore NetworkDiagnosticsStudio.slnx
       - run: dotnet build NetworkDiagnosticsStudio.slnx --configuration Release --no-restore
       - run: dotnet run --project tests/Nds.Tests/Nds.Tests.csproj --configuration Release --no-build
+      - run: dotnet run --project tests/Nds.Desktop.Tests/Nds.Desktop.Tests.csproj --configuration Release --no-build
       - name: Publish desktop portable package
         run: dotnet publish src/Nds.Desktop/Nds.Desktop.csproj -c Release -r win-x64 --self-contained true -o artifacts/desktop
       - name: Create portable ZIP

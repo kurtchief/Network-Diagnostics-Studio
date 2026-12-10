@@ -1,6 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
     <ProjectReference Include="..\Nds.Core\Nds.Core.csproj" />
     <ProjectReference Include="..\Nds.Probes\Nds.Probes.csproj" />
     <ProjectReference Include="..\Nds.Storage\Nds.Storage.csproj" />
@@ -11,9 +12,19 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
+    <AssemblyName>NetworkDiagnosticsStudio</AssemblyName>
+    <AssemblyTitle>Network Diagnostics Studio</AssemblyTitle>
+    <Product>Network Diagnostics Studio</Product>
+    <FileDescription>Network Diagnostics Studio</FileDescription>
+    <Description>Local-first network monitoring and incident investigation.</Description>
+    <Company>Network Diagnostics Studio</Company>
+    <Version>0.1.0</Version>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
 
 </Project>
