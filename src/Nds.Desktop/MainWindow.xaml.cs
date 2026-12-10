@@ -2,7 +2,10 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using Microsoft.Win32;
 using Nds.Core;
+using Nds.Diagnostics;
+using Nds.Storage;
 using Forms = System.Windows.Forms;
 using WpfButton = System.Windows.Controls.Button;
 
@@ -12,14 +15,16 @@ public partial class MainWindow : Window
 {
     private readonly DashboardViewModel _viewModel;
     private readonly TopologyViewModel _topologyViewModel;
+    private readonly SqliteEventStore _store;
     private readonly Forms.NotifyIcon _trayIcon;
     private bool _isClosing;
 
-    public MainWindow(DashboardViewModel viewModel, TopologyViewModel topologyViewModel)
+    public MainWindow(DashboardViewModel viewModel, TopologyViewModel topologyViewModel, SqliteEventStore store)
     {
         InitializeComponent();
         _viewModel = viewModel;
         _topologyViewModel = topologyViewModel;
+        _store = store;
         DataContext = viewModel;
         TopologyTab.DataContext = topologyViewModel;
         _trayIcon = CreateTrayIcon();
@@ -96,6 +101,44 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             System.Windows.MessageBox.Show(this, ex.Message, "Device was not removed", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private async void ExportIncidentClick(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel.SelectedIncident is not { } incident)
+        {
+            System.Windows.MessageBox.Show(this, "Select an incident to export.", "Incident report", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        var format = (sender as WpfButton)?.Tag as string;
+        if (format is not ("csv" or "json" or "html" or "pdf")) return;
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "Export incident report",
+            FileName = $"incident-{incident.Id:N}.{format}",
+            DefaultExt = $".{format}",
+            AddExtension = true,
+            OverwritePrompt = true,
+            Filter = format.ToUpperInvariant() + " report (*." + format + ")|*." + format + "|All files (*.*)|*.*"
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            var report = await IncidentReportExporter.CreateAsync(incident, _store);
+            switch (format)
+            {
+                case "csv": await IncidentReportExporter.ExportCsvAsync(report, dialog.FileName); break;
+                case "json": await IncidentReportExporter.ExportJsonAsync(report, dialog.FileName); break;
+                case "html": await IncidentReportExporter.ExportHtmlAsync(report, dialog.FileName); break;
+                case "pdf": await IncidentReportExporter.ExportPdfAsync(report, dialog.FileName); break;
+            }
+            System.Windows.MessageBox.Show(this, $"Report saved to:\n{dialog.FileName}", "Incident report exported",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show(this, ex.Message, "Incident report could not be exported", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 

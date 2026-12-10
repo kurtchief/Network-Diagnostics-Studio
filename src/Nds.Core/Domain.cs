@@ -126,6 +126,8 @@ public interface IEventStore
         CancellationToken cancellationToken = default);
     Task SaveIncidentAsync(IncidentRecord incident, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<IncidentRecord>> GetIncidentsAsync(CancellationToken cancellationToken = default);
+    Task SaveDiagnosticAsync(DiagnosticRecord diagnostic, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<DiagnosticRecord>> GetDiagnosticsForIncidentAsync(Guid incidentId, CancellationToken cancellationToken = default);
     Task SaveDeviceAsync(DeviceProfile device, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<DeviceProfile>> GetDevicesAsync(CancellationToken cancellationToken = default);
     Task<bool> DeleteDeviceAsync(string id, CancellationToken cancellationToken = default);

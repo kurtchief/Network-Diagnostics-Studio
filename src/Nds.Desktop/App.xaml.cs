@@ -34,8 +34,19 @@ public partial class App : System.Windows.Application
                     services.AddSingleton<IncidentAnalyzer>();
                     services.AddSingleton<IncidentCorrelator>();
                     services.AddSingleton<IncidentStoreCoordinator>();
-                    services.AddSingleton<INetworkInventorySource, SystemNetworkInventorySource>();
+                    services.AddSingleton<IInventoryCommandRunner, BoundedInventoryCommandRunner>();
+                    services.AddSingleton<INetworkInventorySource>(provider => new SystemNetworkInventorySource(
+                        provider.GetRequiredService<IInventoryCommandRunner>()));
                     services.AddSingleton<NetworkInventoryService>();
+                    services.AddSingleton<IncidentDiagnosticQueue>();
+                    services.AddSingleton<IWifiSnapshotProvider>(provider => OperatingSystem.IsWindows()
+                        ? new WindowsNetshWifiSnapshotProvider(provider.GetRequiredService<IInventoryCommandRunner>())
+                        : new UnsupportedWifiSnapshotProvider());
+                    services.AddSingleton<IDiagnosticProvider, NetworkSnapshotDiagnosticProvider>();
+                    services.AddSingleton<ITraceRouteExecutor, PingTtlTraceRouteExecutor>();
+                    services.AddSingleton<IDiagnosticProvider, TraceRouteDiagnosticProvider>();
+                    services.AddSingleton<IDnsComparisonLookup, UdpDnsComparisonLookup>();
+                    services.AddSingleton<IDiagnosticProvider, DnsComparisonDiagnosticProvider>();
                     services.AddSingleton<IcmpProbe>();
                     services.AddSingleton<SubnetDiscoveryService>(provider => new SubnetDiscoveryService(
                         provider.GetRequiredService<INetworkInventorySource>(), provider.GetRequiredService<IcmpProbe>()));
@@ -47,6 +58,7 @@ public partial class App : System.Windows.Application
                     services.AddSingleton<DashboardViewModel>();
                     services.AddSingleton<TopologyViewModel>();
                     services.AddSingleton<MainWindow>();
+                    services.AddHostedService<IncidentDiagnosticWorker>();
                 }).Build();
             await _host.StartAsync();
             var window = _host.Services.GetRequiredService<MainWindow>();

@@ -1,5 +1,8 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Buffers.Binary;
+using System.Text;
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Nds.Core;
 using Nds.Diagnostics;
@@ -20,6 +23,10 @@ var tests = new (string Name, Func<Task> Run)[]
     ("network inventory parsers and graceful warnings", NetworkInventoryFixtures),
     ("authorized subnet discovery bounds and local scope", BoundedSubnetDiscovery),
     ("vendor dataset and topology validation", VendorAndTopologyValidation),
+    ("bounded incident diagnostics queue", DiagnosticQueueBounds),
+    ("traceroute and Wi-Fi diagnostic fixtures", DiagnosticProviderFixtures),
+    ("explicit DNS resolver comparison over loopback", DnsComparisonFixture),
+    ("incident CSV, JSON, HTML, and PDF exports", IncidentReportExports),
     ("incident scenarios, dedupe, recovery, and context", IncidentScenarios),
     ("incident state survives coordinator restart", IncidentCoordinatorRestart)
 };
@@ -250,6 +257,162 @@ static async Task VendorAndTopologyValidation()
     Throws<FormatException>(() => TopologyValidator.Validate([devices[0] with { IpAddress = "not-an-ip" }]));
 }
 
+static async Task DiagnosticQueueBounds()
+{
+    var queue = new IncidentDiagnosticQueue(capacity: 1);
+    var incident = CreateFixtureIncident();
+    var request = new IncidentDiagnosticRequest(incident, []);
+    True(queue.TryEnqueue(request), "The first item should enter an available bounded queue.");
+    True(!queue.TryEnqueue(request), "A full bounded queue should reject an additional request without growing.");
+    await using var enumerator = queue.ReadAllAsync().GetAsyncEnumerator();
+    True(await enumerator.MoveNextAsync(), "The queued incident request was not readable.");
+    Equal(incident.Id, enumerator.Current.Incident.Id);
+    Equal(0, enumerator.Current.Targets.Count);
+    Throws<ArgumentOutOfRangeException>(() => new IncidentDiagnosticQueue(129));
+}
+
+static async Task DiagnosticProviderFixtures()
+{
+    var incident = CreateFixtureIncident();
+    var targets = new[]
+    {
+        new MonitorTarget("public-a", "Public A", ProbeKind.Icmp, "203.0.113.10", TargetRole.PublicIp),
+        new MonitorTarget("public-b", "Public B", ProbeKind.Icmp, "203.0.113.20", TargetRole.PublicIp),
+        new MonitorTarget("public-c", "Public C", ProbeKind.Icmp, "203.0.113.30", TargetRole.PublicIp)
+    };
+    var tracer = new FixtureTraceRouteExecutor();
+    var traceRecord = await new TraceRouteDiagnosticProvider(tracer).ExecuteAsync(
+        new IncidentDiagnosticRequest(incident, targets), CancellationToken.None);
+    Equal(2, tracer.Destinations.Count);
+    Equal("traceroute", traceRecord.Kind);
+    True(traceRecord.PayloadJson.Contains("203.0.113.10", StringComparison.Ordinal), "Traceroute summary omitted the configured target.");
+
+    var wifi = WindowsNetshWifiSnapshotProvider.ParseOutput("    State                   : connected\r\n    SSID                    : Fixture Wi-Fi\r\n    BSSID                   : aa:bb:cc:dd:ee:ff\r\n    Signal                  : 84%\r\n    Channel                 : 149");
+    True(wifi.Supported && wifi.Ssid == "Fixture Wi-Fi" && wifi.Bssid == "aa:bb:cc:dd:ee:ff", "Wi-Fi fixture fields were not parsed.");
+    Equal(84, wifi.SignalPercent);
+    Equal(149, wifi.Channel);
+    True(!WindowsNetshWifiSnapshotProvider.ParseOutput(string.Empty).Supported, "An empty Wi-Fi fixture should be marked unavailable.");
+    True(!(await new UnsupportedWifiSnapshotProvider().CaptureAsync()).Supported, "Unsupported Wi-Fi platforms must be labeled accurately.");
+
+    var snapshot = await new NetworkSnapshotDiagnosticProvider(new NetworkInventoryService(new FixtureInventory()),
+        new UnsupportedWifiSnapshotProvider()).ExecuteAsync(new IncidentDiagnosticRequest(incident, targets), CancellationToken.None);
+    Equal("network_snapshot", snapshot.Kind);
+    True(snapshot.PayloadJson.Contains("Fixture LAN", StringComparison.Ordinal)
+        && snapshot.PayloadJson.Contains("Wi-Fi details are unavailable", StringComparison.Ordinal),
+        "Network snapshot should include local inventory and explicit Wi-Fi support state.");
+}
+
+static async Task DnsComparisonFixture()
+{
+    using var server = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+    var port = ((IPEndPoint)server.Client.LocalEndPoint!).Port;
+    var responseLoop = Task.Run(async () =>
+    {
+        for (var requestNumber = 0; requestNumber < 2; requestNumber++)
+        {
+            var request = await server.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(3));
+            await server.SendAsync(BuildDnsLoopbackAnswer(request.Buffer), request.RemoteEndPoint);
+        }
+    });
+    var result = await new UdpDnsComparisonLookup(port).CompareAsync("localhost", IPAddress.Loopback,
+        TimeSpan.FromSeconds(2));
+    await responseLoop.WaitAsync(TimeSpan.FromSeconds(4));
+    Equal<string?>(null, result.ResolverError);
+    True(result.ResolverAddresses.Contains(IPAddress.Loopback.ToString())
+        && result.ResolverAddresses.Contains(IPAddress.IPv6Loopback.ToString()), "Explicit A and AAAA DNS answers were not collected.");
+    True(result.ResultsMatch == true, $"System and fixture DNS results should match: {result.SystemError} / {result.ResolverError}.");
+}
+
+static byte[] BuildDnsLoopbackAnswer(byte[] request)
+{
+    var offset = 12;
+    while (offset < request.Length && request[offset] != 0) offset += request[offset] + 1;
+    if (offset + 5 > request.Length) throw new InvalidDataException("DNS fixture query is truncated.");
+    offset++;
+    var type = BinaryPrimitives.ReadUInt16BigEndian(request.AsSpan(offset, 2));
+    var questionEnd = offset + 4;
+    var address = type switch
+    {
+        1 => IPAddress.Loopback.GetAddressBytes(),
+        28 => IPAddress.IPv6Loopback.GetAddressBytes(),
+        _ => throw new InvalidDataException($"Unexpected DNS question type {type}.")
+    };
+    var answer = new List<byte>(request.Length + 32);
+    answer.AddRange(request.AsSpan(0, 2).ToArray());
+    answer.AddRange([0x81, 0x80, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00]);
+    answer.AddRange(request.AsSpan(12, questionEnd - 12).ToArray());
+    answer.AddRange([0xC0, 0x0C, (byte)(type >> 8), (byte)type, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3C,
+        (byte)(address.Length >> 8), (byte)address.Length]);
+    answer.AddRange(address);
+    return answer.ToArray();
+}
+
+static async Task IncidentReportExports()
+{
+    var folder = Path.Combine(Path.GetTempPath(), "nds-report-tests", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(folder);
+    var store = new SqliteEventStore(Path.Combine(folder, "report.db"));
+    var incident = CreateFixtureIncident();
+    await store.InitializeAsync();
+    await store.SaveIncidentAsync(incident);
+    await store.SaveDiagnosticAsync(new DiagnosticRecord(Guid.NewGuid(), incident.Id, "dns_comparison",
+        DateTimeOffset.UtcNow, "loopback fixture", "{\"match\":true}"));
+    await store.SaveDeviceAsync(new DeviceProfile("report-device", "<script>alert(1)</script>", "access-point",
+        IsManuallyAdded: true, IpAddress: "192.168.1.2", MacAddress: "aa:bb:cc:dd:ee:ff"));
+    await store.SaveDeviceAsync(new DeviceProfile("formula-device", " =1+1", "device", IsManuallyAdded: true));
+    var document = await IncidentReportExporter.CreateAsync(incident, store);
+    Equal(1, document.Diagnostics.Count);
+    Equal(2, document.Devices.Count);
+    True(document.SuggestedActions.Count >= 3, "Report is missing segment-specific investigation steps.");
+
+    var jsonPath = Path.Combine(folder, "report.json");
+    var csvPath = Path.Combine(folder, "report.csv");
+    var htmlPath = Path.Combine(folder, "report.html");
+    var pdfPath = Path.Combine(folder, "report.pdf");
+    await IncidentReportExporter.ExportJsonAsync(document, jsonPath);
+    await IncidentReportExporter.ExportCsvAsync(document, csvPath);
+    await IncidentReportExporter.ExportHtmlAsync(document, htmlPath);
+    await IncidentReportExporter.ExportPdfAsync(document, pdfPath);
+    var json = await File.ReadAllTextAsync(jsonPath);
+    var roundTrip = JsonSerializer.Deserialize<IncidentReportDocument>(json,
+        new JsonSerializerOptions(JsonSerializerDefaults.Web)) ?? throw new InvalidOperationException("JSON export did not deserialize.");
+    Equal(incident.Id, roundTrip.Incident.Id);
+    Equal(IncidentSegment.WanOrUpstream, roundTrip.Incident.Analysis.Segment);
+    Equal(1, roundTrip.Diagnostics.Count);
+    var csv = await File.ReadAllTextAsync(csvPath);
+    True(csv.StartsWith("record_type,timestamp_utc,incident_id", StringComparison.Ordinal), "CSV export is missing its field header.");
+    True(csv.Contains("during", StringComparison.Ordinal) && csv.Contains("dns_comparison", StringComparison.Ordinal),
+        "CSV export omitted sample or diagnostic rows.");
+    True(csv.Contains("\"' =1+1\"", StringComparison.Ordinal),
+        "CSV output must neutralize spreadsheet formulas even when the source value begins with whitespace.");
+    var html = await File.ReadAllTextAsync(htmlPath);
+    True(html.Contains("SIMULATED SCENARIO", StringComparison.Ordinal) && html.Contains("<svg", StringComparison.Ordinal),
+        "HTML report must label simulation and include the topology snapshot.");
+    True(html.Contains("&lt;script&gt;", StringComparison.Ordinal) && !html.Contains("<script>alert", StringComparison.Ordinal),
+        "HTML must encode device data before rendering.");
+    var pdf = Encoding.ASCII.GetString(await File.ReadAllBytesAsync(pdfPath));
+    True(pdf.StartsWith("%PDF-1.4", StringComparison.Ordinal) && pdf.Contains("xref", StringComparison.Ordinal)
+        && pdf.EndsWith("%%EOF\n", StringComparison.Ordinal), "PDF export structure is incomplete.");
+    SqliteConnection.ClearAllPools();
+    Directory.Delete(folder, recursive: true);
+}
+
+static IncidentRecord CreateFixtureIncident()
+{
+    var now = DateTimeOffset.UtcNow;
+    var target = new MonitorTarget("public-a", "Public A", ProbeKind.Icmp, "203.0.113.10", TargetRole.PublicIp);
+    var before = ProbeSample.Create(target, "agent-fixture", now.AddSeconds(-10), true, 12, isSimulated: true);
+    var during = ProbeSample.Create(target, "agent-fixture", now, false, errorCode: "timeout", errorMessage: "fixture miss", isSimulated: true);
+    var after = ProbeSample.Create(target, "agent-fixture", now.AddSeconds(10), true, 15, isSimulated: true);
+    var candidate = new IncidentCandidate(IncidentSegment.WanOrUpstream, .68, ["agent-fixture"],
+        ["public-a", "public-b", "public-c"],
+        [new IncidentEvidence("Gateway was healthy while two public targets failed.", "fixture", now, true)],
+        ["A gateway ping cannot prove WAN health."], now.AddSeconds(-3), now, true);
+    return new IncidentRecord(Guid.NewGuid(), candidate, IncidentState.Resolved, now.AddSeconds(-3), now.AddSeconds(10),
+        [new IncidentSampleSnapshot(before, IncidentSamplePhase.Before), new IncidentSampleSnapshot(during, IncidentSamplePhase.During),
+            new IncidentSampleSnapshot(after, IncidentSamplePhase.After)]);
+}
+
 static async Task StorageLockBehavior()
 {
     var folder = Path.Combine(Path.GetTempPath(), "nds-lock-tests", Guid.NewGuid().ToString("N"));
@@ -442,6 +605,17 @@ sealed class RecordingIcmpProbe(Func<string, bool> success) : IProbe
 sealed class FixtureReverseDnsResolver(string? hostName) : IReverseDnsResolver
 {
     public Task<string?> ResolveAsync(IPAddress address, CancellationToken cancellationToken) => Task.FromResult(hostName);
+}
+
+sealed class FixtureTraceRouteExecutor : ITraceRouteExecutor
+{
+    public List<string> Destinations { get; } = [];
+    public Task<TraceRouteResult> TraceAsync(string destination, int maximumHops, TimeSpan timeout,
+        CancellationToken cancellationToken = default)
+    {
+        Destinations.Add(destination);
+        return Task.FromResult(new TraceRouteResult(destination, [new TraceRouteHop(1, "192.0.2.1", "TtlExpired", 1.0)]));
+    }
 }
 
 sealed class SlowDiscoveryProbe : IProbe

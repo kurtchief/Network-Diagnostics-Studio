@@ -14,7 +14,7 @@ try
 {
     var store = new SqliteEventStore(database);
     var coordinator = new IncidentStoreCoordinator(store, new IncidentCorrelator());
-    var viewModel = new DashboardViewModel(new ProbeScheduler([]), store, coordinator,
+    var viewModel = new DashboardViewModel(new ProbeScheduler([]), store, coordinator, new IncidentDiagnosticQueue(),
         NullLogger<DashboardViewModel>.Instance);
     await viewModel.InitializeAsync();
     Check(viewModel.TargetCount == 0, "A new dashboard should start without unconfigured network targets.");
@@ -27,7 +27,8 @@ try
 
     var reopenedStore = new SqliteEventStore(database);
     var reopened = new DashboardViewModel(new ProbeScheduler([]), reopenedStore,
-        new IncidentStoreCoordinator(reopenedStore, new IncidentCorrelator()), NullLogger<DashboardViewModel>.Instance);
+        new IncidentStoreCoordinator(reopenedStore, new IncidentCorrelator()), new IncidentDiagnosticQueue(),
+        NullLogger<DashboardViewModel>.Instance);
     await reopened.InitializeAsync();
     Check(reopened.TargetCount == 1 && reopened.Targets[0].Name == target.Name,
         "Target configuration should survive reopening the dashboard.");
@@ -53,6 +54,24 @@ try
     Check(topology.DeviceProfiles.Count == 2, "Manual topology devices were not added to the graph model.");
     await ThrowsAsync<ArgumentException>(() => topology.SaveDeviceAsync(router with { ParentId = accessPoint.Id }));
     Check((await reopenedStore.GetDevicesAsync()).Count == 2, "Topology records should persist to the local database.");
+
+    var diagnosticQueue = new IncidentDiagnosticQueue(1);
+    var diagnosticIncident = new IncidentRecord(Guid.NewGuid(),
+        new IncidentCandidate(IncidentSegment.DnsPath, .6, ["agent"], ["resolver"],
+            [new IncidentEvidence("Fixture DNS timeout", "test", DateTimeOffset.UtcNow, true)], [],
+            DateTimeOffset.UtcNow.AddSeconds(-1), DateTimeOffset.UtcNow, true), IncidentState.Open, DateTimeOffset.UtcNow);
+    var diagnosticWorker = new IncidentDiagnosticWorker(diagnosticQueue, [new FixtureDiagnosticProvider()],
+        reopenedStore, NullLogger<IncidentDiagnosticWorker>.Instance);
+    await diagnosticWorker.StartAsync(CancellationToken.None);
+    Check(diagnosticQueue.TryEnqueue(new IncidentDiagnosticRequest(diagnosticIncident, [])), "Incident diagnostics were not accepted by the worker queue.");
+    for (var attempt = 0; attempt < 20 && (await reopenedStore.GetDiagnosticsForIncidentAsync(diagnosticIncident.Id)).Count == 0; attempt++)
+        await Task.Delay(50);
+    await diagnosticWorker.StopAsync(CancellationToken.None);
+    var persisted = await reopenedStore.GetDiagnosticsForIncidentAsync(diagnosticIncident.Id);
+    Check(persisted.Count == 1 && persisted[0].Kind == "fixture", "The background worker did not persist its diagnostic result.");
+    reopened.SelectedIncidentRow = new IncidentRow(diagnosticIncident);
+    await reopened.RefreshSelectedDiagnosticsAsync();
+    Check(reopened.SelectedDiagnostics.Count == 1, "The incident view-model did not load persisted diagnostics.");
     Console.WriteLine("PASS desktop dashboard target configuration, local topology, and restart");
 }
 catch (Exception ex)
@@ -88,4 +107,12 @@ sealed class DesktopFixtureInventory : INetworkInventorySource
         Task.FromResult(new InventoryReadResult<RouteSnapshot>([new RouteSnapshot("0.0.0.0/0", "192.168.77.1", "desktop-lan", 10)]));
     public Task<InventoryReadResult<NeighborSnapshot>> GetNeighborsAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult(new InventoryReadResult<NeighborSnapshot>([new NeighborSnapshot("192.168.77.1", null, "reachable", "desktop-lan")]));
+}
+
+sealed class FixtureDiagnosticProvider : IDiagnosticProvider
+{
+    public string Kind => "fixture";
+    public Task<DiagnosticRecord> ExecuteAsync(IncidentDiagnosticRequest request, CancellationToken cancellationToken) =>
+        Task.FromResult(new DiagnosticRecord(Guid.NewGuid(), request.Incident.Id, Kind, DateTimeOffset.UtcNow,
+            "desktop test provider", "{\"status\":\"captured\"}"));
 }

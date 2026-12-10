@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Nds.Core;
+using Nds.Diagnostics;
 using Nds.Probes;
 using Nds.Storage;
 
@@ -13,8 +14,11 @@ public sealed class DashboardViewModel : ObservableObject, IAsyncDisposable
     private readonly IProbeScheduler _scheduler;
     private readonly SqliteEventStore _store;
     private readonly IncidentStoreCoordinator _coordinator;
+    private readonly IncidentDiagnosticQueue _diagnosticQueue;
     private readonly ILogger<DashboardViewModel> _logger;
     private readonly List<ProbeSample> _history = [];
+    private readonly HashSet<Guid> _diagnosticQueued = [];
+    private readonly Queue<Guid> _diagnosticQueueOrder = [];
     private CancellationTokenSource? _monitorCancellation;
     private Task? _monitorTask;
     private IncidentRecord? _selectedIncident;
@@ -28,25 +32,30 @@ public sealed class DashboardViewModel : ObservableObject, IAsyncDisposable
     private string _themeName = "Dark";
 
     public DashboardViewModel(IProbeScheduler scheduler, SqliteEventStore store,
-        IncidentStoreCoordinator coordinator, ILogger<DashboardViewModel> logger)
+        IncidentStoreCoordinator coordinator, IncidentDiagnosticQueue diagnosticQueue,
+        ILogger<DashboardViewModel> logger)
     {
         _scheduler = scheduler;
         _store = store;
         _coordinator = coordinator;
+        _diagnosticQueue = diagnosticQueue;
         _logger = logger;
         StartCommand = new AsyncCommand(StartMonitoringAsync, () => Targets.Count > 0 && !IsRunning);
         StopCommand = new AsyncCommand(StopMonitoringAsync, () => IsRunning);
+        RefreshDiagnosticsCommand = new AsyncCommand(() => RefreshSelectedDiagnosticsAsync());
         RemoveTargetCommand = new RelayCommand(RemoveTarget, value => value is MonitorTarget && !IsRunning);
     }
 
     public ObservableCollection<MonitorTarget> Targets { get; } = [];
     public ObservableCollection<ProbeSampleRow> RecentSamples { get; } = [];
     public ObservableCollection<IncidentRow> Incidents { get; } = [];
+    public ObservableCollection<DiagnosticRow> SelectedDiagnostics { get; } = [];
     public IReadOnlyList<ProbeSample> ChartSamples => _history.Where(s => s.Succeeded && s.LatencyMs is not null)
         .TakeLast(60).ToArray();
 
     public AsyncCommand StartCommand { get; }
     public AsyncCommand StopCommand { get; }
+    public AsyncCommand RefreshDiagnosticsCommand { get; }
     public RelayCommand RemoveTargetCommand { get; }
 
     public bool IsRunning
@@ -103,6 +112,7 @@ public sealed class DashboardViewModel : ObservableObject, IAsyncDisposable
         {
             if (!Set(ref _selectedIncidentRow, value)) return;
             SelectedIncident = value?.Incident;
+            _ = RefreshSelectedDiagnosticsAsync();
         }
     }
 
@@ -223,8 +233,9 @@ public sealed class DashboardViewModel : ObservableObject, IAsyncDisposable
                         buffered.Clear();
                         var cutoff = DateTimeOffset.UtcNow.AddSeconds(-15);
                         window.RemoveAll(s => s.TimestampUtc < cutoff);
-                        await _coordinator.IngestWindowAsync(window.ToArray(),
+                        var incident = await _coordinator.IngestWindowAsync(window.ToArray(),
                             [new AgentProfile("local", Environment.MachineName, "unknown")], cancellationToken);
+                        if (incident is { State: IncidentState.Open }) QueueDiagnostics(incident);
                         RefreshIncidents();
                         StatusText = $"Monitoring {Targets.Count} targets. Latest sample {_history[^1].TimestampUtc.ToLocalTime():HH:mm:ss}.";
                     }
@@ -244,6 +255,20 @@ public sealed class DashboardViewModel : ObservableObject, IAsyncDisposable
             StopCommand.NotifyCanExecuteChanged();
             StartCommand.NotifyCanExecuteChanged();
         }
+    }
+
+    private void QueueDiagnostics(IncidentRecord incident)
+    {
+        if (!_diagnosticQueued.Add(incident.Id)) return;
+        _diagnosticQueueOrder.Enqueue(incident.Id);
+        while (_diagnosticQueueOrder.Count > 1024) _diagnosticQueued.Remove(_diagnosticQueueOrder.Dequeue());
+        var impacted = incident.Analysis.ImpactedTargets.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var relevantTargets = Targets.Where(target => impacted.Count == 0 || impacted.Contains(target.Id) || impacted.Contains(target.Name)).ToArray();
+        if (relevantTargets.Length == 0) relevantTargets = Targets.ToArray();
+        if (_diagnosticQueue.TryEnqueue(new IncidentDiagnosticRequest(incident, relevantTargets.Take(128).ToArray()))) return;
+        _diagnosticQueued.Remove(incident.Id);
+        StatusText = "The bounded incident diagnostics queue is full. Samples are saved, but diagnostics were not scheduled.";
+        _logger.LogWarning("Diagnostic queue is full; skipping diagnostic request for incident {IncidentId}.", incident.Id);
     }
 
     private void AddSample(ProbeSample sample)
@@ -267,6 +292,22 @@ public sealed class DashboardViewModel : ObservableObject, IAsyncDisposable
             Incidents.Add(new IncidentRow(incident));
         SelectedIncidentRow = Incidents.FirstOrDefault(i => i.Incident.Id == selectedId) ?? Incidents.FirstOrDefault();
         Raise(nameof(IncidentCount));
+    }
+
+    public async Task RefreshSelectedDiagnosticsAsync(CancellationToken cancellationToken = default)
+    {
+        SelectedDiagnostics.Clear();
+        if (SelectedIncident is null) return;
+        try
+        {
+            var records = await _store.GetDiagnosticsForIncidentAsync(SelectedIncident.Id, cancellationToken).ConfigureAwait(true);
+            foreach (var record in records) SelectedDiagnostics.Add(new DiagnosticRow(record));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not refresh diagnostics for incident {IncidentId}.", SelectedIncident.Id);
+            StatusText = "Saved incident diagnostics could not be loaded. Check the local database.";
+        }
     }
 
     public async ValueTask DisposeAsync()
@@ -299,4 +340,17 @@ public sealed record IncidentRow(IncidentRecord Incident)
     public string ConfidenceText => $"{Incident.Analysis.Confidence:P0} heuristic";
     public string TimeText => Incident.Analysis.StartedUtc.ToLocalTime().ToString("MMM d · HH:mm:ss");
     public string SimulationText => Incident.Analysis.IsSimulated ? "SIMULATED" : "LIVE OBSERVATIONS";
+}
+
+public sealed record DiagnosticRow(DiagnosticRecord Diagnostic)
+{
+    public string TimeText => Diagnostic.TimestampUtc.ToLocalTime().ToString("HH:mm:ss");
+    public string PayloadPreview
+    {
+        get
+        {
+            try { return JsonDocument.Parse(Diagnostic.PayloadJson).RootElement.ToString(); }
+            catch (JsonException) { return Diagnostic.PayloadJson; }
+        }
+    }
 }

@@ -274,6 +274,25 @@
                                         </ItemsControl>
                                     </StackPanel>
                                 </Border>
+                                <Border Style="{StaticResource CardBorder}" Margin="0,14,0,0">
+                                    <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="170"/></Grid.RowDefinitions>
+                                        <DockPanel Margin="0,0,0,12">
+                                            <StackPanel><TextBlock Text="Diagnostics and reports" FontSize="15" FontWeight="SemiBold"/>
+                                                <TextBlock Text="Local route, Wi-Fi, DNS and traceroute evidence is captured only for an observed incident." FontSize="10" Foreground="{DynamicResource MutedBrush}" Margin="0,3,0,0"/></StackPanel>
+                                            <WrapPanel DockPanel.Dock="Right" HorizontalAlignment="Right">
+                                                <Button Content="Refresh" Style="{StaticResource SecondaryButton}" Command="{Binding RefreshDiagnosticsCommand}" Padding="9,5"/>
+                                                <Button Content="CSV" Tag="csv" Style="{StaticResource SecondaryButton}" Click="ExportIncidentClick" Padding="10,5" Margin="6,0,0,0"/>
+                                                <Button Content="JSON" Tag="json" Style="{StaticResource SecondaryButton}" Click="ExportIncidentClick" Padding="10,5" Margin="6,0,0,0"/>
+                                                <Button Content="HTML" Tag="html" Style="{StaticResource SecondaryButton}" Click="ExportIncidentClick" Padding="10,5" Margin="6,0,0,0"/>
+                                                <Button Content="PDF" Tag="pdf" Style="{StaticResource PrimaryButton}" Click="ExportIncidentClick" Padding="10,5" Margin="6,0,0,0"/>
+                                            </WrapPanel>
+                                        </DockPanel>
+                                        <DataGrid Grid.Row="1" ItemsSource="{Binding SelectedDiagnostics}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" HeadersVisibility="Column" GridLinesVisibility="None"
+                                                  Background="Transparent" Foreground="{DynamicResource TextBrush}" RowBackground="{DynamicResource SurfaceBrush}" AlternatingRowBackground="{DynamicResource SurfaceAltBrush}" BorderThickness="0" ColumnHeaderStyle="{StaticResource GridHeader}">
+                                            <DataGrid.Columns><DataGridTextColumn Header="TIME" Binding="{Binding TimeText}" Width="80"/><DataGridTextColumn Header="DIAGNOSTIC" Binding="{Binding Diagnostic.Kind}" Width="150"/><DataGridTextColumn Header="SOURCE" Binding="{Binding Diagnostic.Source}" Width="*"/><DataGridTextColumn Header="RESULT / SUMMARY" Binding="{Binding PayloadPreview}" Width="2*"/></DataGrid.Columns>
+                                        </DataGrid>
+                                    </Grid>
+                                </Border>
                             </StackPanel>
                         </ScrollViewer>
                     </Grid>

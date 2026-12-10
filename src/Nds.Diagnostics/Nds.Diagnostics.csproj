@@ -3,6 +3,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Nds.Core\Nds.Core.csproj" />
     <ProjectReference Include="..\Nds.Probes\Nds.Probes.csproj" />
+    <ProjectReference Include="..\Nds.Storage\Nds.Storage.csproj" />
   </ItemGroup>
 
   <PropertyGroup>

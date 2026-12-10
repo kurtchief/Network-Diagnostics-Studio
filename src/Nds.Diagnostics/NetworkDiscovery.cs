@@ -125,9 +125,9 @@ public sealed class SystemNetworkInventorySource(IInventoryCommandRunner? comman
     {
         InventoryCommandResult command;
         if (OperatingSystem.IsWindows())
-            command = await _commandRunner.RunAsync("route.exe", ["print", "-4"], cancellationToken).ConfigureAwait(false);
+            command = await _commandRunner.RunAsync(Path.Combine(Environment.SystemDirectory, "route.exe"), ["print", "-4"], cancellationToken).ConfigureAwait(false);
         else if (OperatingSystem.IsLinux())
-            command = await _commandRunner.RunAsync("ip", ["-4", "route", "show"], cancellationToken).ConfigureAwait(false);
+            command = await _commandRunner.RunAsync(FindLinuxIpCommand(), ["-4", "route", "show"], cancellationToken).ConfigureAwait(false);
         else
             return new InventoryReadResult<RouteSnapshot>([], "Route-table inventory is not available on this operating system.");
 
@@ -141,9 +141,9 @@ public sealed class SystemNetworkInventorySource(IInventoryCommandRunner? comman
     {
         InventoryCommandResult command;
         if (OperatingSystem.IsWindows())
-            command = await _commandRunner.RunAsync("arp.exe", ["-a"], cancellationToken).ConfigureAwait(false);
+            command = await _commandRunner.RunAsync(Path.Combine(Environment.SystemDirectory, "arp.exe"), ["-a"], cancellationToken).ConfigureAwait(false);
         else if (OperatingSystem.IsLinux())
-            command = await _commandRunner.RunAsync("ip", ["neigh", "show"], cancellationToken).ConfigureAwait(false);
+            command = await _commandRunner.RunAsync(FindLinuxIpCommand(), ["neigh", "show"], cancellationToken).ConfigureAwait(false);
         else
             return new InventoryReadResult<NeighborSnapshot>([], "Neighbor-table inventory is not available on this operating system.");
 
@@ -235,6 +235,9 @@ public sealed class SystemNetworkInventorySource(IInventoryCommandRunner? comman
         }
         return result;
     }
+
+    private static string FindLinuxIpCommand() => new[] { "/usr/sbin/ip", "/usr/bin/ip", "/sbin/ip", "/bin/ip" }
+        .FirstOrDefault(File.Exists) ?? "/usr/sbin/ip";
 }
 
 public sealed class NetworkInventoryService(INetworkInventorySource source)

@@ -272,6 +272,21 @@ public sealed class SqliteEventStore : IEventStore
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<IReadOnlyList<DiagnosticRecord>> GetDiagnosticsForIncidentAsync(Guid incidentId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT id,incident_id,kind,timestamp_utc,source,payload_json FROM diagnostics WHERE incident_id=$incident ORDER BY timestamp_utc;";
+        command.Parameters.AddWithValue("$incident", incidentId.ToString("D"));
+        var records = new List<DiagnosticRecord>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            records.Add(new DiagnosticRecord(Guid.Parse(reader.GetString(0)), reader.IsDBNull(1) ? null : Guid.Parse(reader.GetString(1)),
+                reader.GetString(2), ParseUtc(reader.GetString(3)), reader.GetString(4), reader.GetString(5)));
+        return records;
+    }
+
     public async Task SaveConfigurationAsync(string key, string valueJson, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
