@@ -11,7 +11,7 @@ The solution separates platform-neutral monitoring and analysis from Windows UI 
 - `Nds.Desktop`: Windows WPF dashboard.
 - `Nds.Tests`: deterministic cross-platform integration test harness; no real network is required for scenario tests.
 
-The data flow is probes -> immutable timestamped samples -> SQLite -> incident correlation -> UI/export. A remote agent persists observations locally before sending them. Device-specific claims are gated on observable support and user configuration; the MoCA adapter starts in unsupported/manual mode until its actual interface is verified.
+The data flow is probes -> immutable timestamped samples -> SQLite -> incident correlation -> UI/export. SQLite stores schema-versioned events, incidents, incident-to-sample phase links, devices, agents, diagnostics, configuration and an agent outbox. Incident correlation merges repeated evidence, waits for stable recovery windows before resolving, and retains bounded samples before, during and after an incident. A remote agent persists observations locally before sending them. Device-specific claims are gated on observable support and user configuration; the MoCA adapter starts in unsupported/manual mode until its actual interface is verified.
 
 ## Runtime boundaries
 

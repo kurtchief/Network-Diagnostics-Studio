@@ -6,6 +6,7 @@ public enum ProbeKind { Icmp, Dns, Tcp, Https }
 public enum TargetRole { Gateway, PublicIp, DnsResolver, HttpsService, LocalDevice, ExternalEndpoint, Unknown }
 public enum IncidentSegment { WanOrUpstream, DnsPath, GatewayOrLan, ClientWifi, MocaBackhaulOrAccessPoint, ExternalEndpoint, Unknown }
 public enum IncidentState { Open, Resolved }
+public enum IncidentSamplePhase { Before, During, After }
 
 public sealed record MonitorTarget(
     string Id,
@@ -75,11 +76,19 @@ public sealed record ProbeOptions(TimeSpan Interval, TimeSpan Timeout, int MaxCo
 public sealed record AgentProfile(string Id, string Name, string ConnectionType = "wired",
     string? AccessPointId = null, string? TopologySegment = null, DateTimeOffset? LastSeenUtc = null);
 
+public sealed record AgentRecord(string Id, string Name, string? IdentityThumbprint,
+    DateTimeOffset? LastSeenUtc, double? ClockSkewMs, string Status = "unknown");
+
+public sealed record DiagnosticRecord(Guid Id, Guid? IncidentId, string Kind, DateTimeOffset TimestampUtc,
+    string Source, string PayloadJson);
+
 public sealed record DeviceProfile(string Id, string Name, string Kind, string? ParentId = null,
     string? TopologySegment = null, bool IsManuallyAdded = false);
 
 public sealed record IncidentEvidence(string Description, string Source, DateTimeOffset TimestampUtc,
     bool SupportsHypothesis);
+
+public sealed record IncidentSampleSnapshot(ProbeSample Sample, IncidentSamplePhase Phase);
 
 public sealed record IncidentCandidate(IncidentSegment Segment, double Confidence,
     IReadOnlyList<string> ImpactedAgents, IReadOnlyList<string> ImpactedTargets,
@@ -90,7 +99,8 @@ public sealed record IncidentCandidate(IncidentSegment Segment, double Confidenc
 }
 
 public sealed record IncidentRecord(Guid Id, IncidentCandidate Analysis, IncidentState State,
-    DateTimeOffset CreatedUtc, DateTimeOffset? ResolvedUtc = null);
+    DateTimeOffset CreatedUtc, DateTimeOffset? ResolvedUtc = null,
+    IReadOnlyList<IncidentSampleSnapshot>? ContextSnapshots = null);
 
 public interface IProbe
 {

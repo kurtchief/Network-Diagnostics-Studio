@@ -7,8 +7,8 @@ This is the durable handoff for development sessions. Read `AGENTS.md` first. Bu
 | Milestone | Scope | Status | Commit | Evidence / next steps |
 |---|---|---|---|---|
 | M1 | Foundation and architecture | Complete | `9c3b29c` | .NET 10 solution/projects, CI, docs, configuration conventions and baseline harness. `dotnet build NetworkDiagnosticsStudio.slnx -c Release --no-restore --disable-build-servers -m:1` succeeded with 0 warnings/errors; baseline harness passed 1/1. |
-| M2 | Core monitoring engine | Complete | Recorded at next checkpoint | ICMP/DNS/TCP/HTTP(S), bounded scheduler, backoff, jitter, timeout/cancellation, target validation and fault isolation. Full solution build succeeded with 0 warnings/errors; six local probe checks passed, including a loopback TCP test run with elevated process context. |
-| M3 | Storage and incident detection | In Progress | — | SQLite schema/repository and scenario classifier exist in the working tree; next add stateful deduplication, event snapshots, and restart/recovery acceptance tests. |
+| M2 | Core monitoring engine | Complete | `579e28c` | ICMP/DNS/TCP/HTTP(S), bounded scheduler, backoff, jitter, timeout/cancellation, target validation and fault isolation. Full solution build succeeded with 0 warnings/errors; six local probe checks passed, including a loopback TCP test run with elevated process context. |
+| M3 | Storage and incident detection | Complete | Recorded at next checkpoint | Versioned SQLite schema, bounded retention and online backup, event/outbox persistence, evidence-based incident correlation, dedupe/recovery and before/during/after context. Full solution build succeeded with 0 warnings/errors; 10/10 integration/scenario/restart/lock checks passed. |
 | M4 | Modern Windows desktop | Not Started | — | Next: WPF dashboard, configuration, charts and incident drill-down. |
 | M5 | Discovery and topology | Not Started | — | Next: local inventory, bounded opt-in scanning and topology editing. |
 | M6 | Incident diagnostics and reports | Not Started | — | Next: bounded diagnostic queue and CSV/JSON/HTML/PDF feasibility. |
@@ -20,7 +20,7 @@ This is the durable handoff for development sessions. Read `AGENTS.md` first. Bu
 
 ## Current state
 
-M1 and M2 are committed on `codex/network-diagnostics-studio`; M3 implementation is in progress. The development working tree may contain later milestone code; only committed code is durable at the branch head. .NET 10.0.404 is installed. NuGet restore was permitted for the pinned SQLite provider. Hardware access and UniFi credentials have not been provided.
+M1 (`9c3b29c`) and M2 (`579e28c`) are committed and pushed on `codex/network-diagnostics-studio`; M3 is ready for its milestone commit. The development working tree may contain later milestone code; only committed code is durable at the branch head. .NET 10.0.404 is installed. NuGet restore was permitted for the pinned SQLite provider. Hardware access and UniFi credentials have not been provided.
 
 ## Known verification limits
 
@@ -29,4 +29,4 @@ M1 and M2 are committed on `codex/network-diagnostics-studio`; M3 implementation
 
 ## Next action
 
-Immediately continue with M3 stateful incident correlation and evidence snapshots, then continue sequentially through M11 without waiting for another prompt.
+Continue with M4: replace the WPF template with a working dashboard connected to the local store and probe scheduler. Then continue sequentially through M11 without waiting for another prompt.
