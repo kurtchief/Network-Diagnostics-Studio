@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added an optional, local-only UniFi Network Integration API connection using documented GET endpoints, bounded pagination/throttling, explicit error mapping, and Windows Credential Manager storage. Device/client inventory snapshots are opt-in. General event feeds remain unsupported because no suitable documented read endpoint was verified.
 - Added the Windows service-capable distributed agent, certificate-authenticated HTTPS controller, explicit enrollment/revocation, bounded durable outbox, retry/replay deduplication, clock alignment, cross-agent incident correlation, and desktop agent management.
 - Added M7 validation and operator/security guidance for certificate provisioning, service deployment, offline sync, and controller firewall scope.
 - Added bounded incident-triggered network/Wi-Fi snapshots, ICMP TTL tracing, system-versus-configured-resolver comparisons, persisted diagnostic results, and CSV/JSON/HTML/PDF incident exports with evidence, uncertainty, samples, suggestions, and topology context.
@@ -11,3 +12,4 @@
 - Added local adapter, route, gateway, DNS and neighbor inventory, operator-confirmed bounded ICMP subnet discovery, user-supplied OUI lookup, and editable persisted topology.
 - Migrated device storage through schema version 3 with explicit manual, discovery, or imported/unknown source attribution.
 - Started the .NET 10 local-first network diagnostics application and resumable milestone tracker.
+

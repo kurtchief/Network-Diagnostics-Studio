@@ -30,8 +30,9 @@ The desktop database defaults to `%LOCALAPPDATA%\NetworkDiagnosticsStudio\studio
 
 ## Design and security
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DESKTOP.md](docs/DESKTOP.md), [docs/DISCOVERY.md](docs/DISCOVERY.md), [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md), [docs/AGENTS-AND-SYNC.md](docs/AGENTS-AND-SYNC.md), [docs/PROBES.md](docs/PROBES.md), [docs/INCIDENTS.md](docs/INCIDENTS.md), [docs/SECURITY.md](docs/SECURITY.md), and the architecture decisions in [docs/adr](docs/adr/). Network scanning, packet capture, and performance testing are opt-in and scope-limited. UniFi and MoCA device details are only shown when capability checks or user configuration provide evidence.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DESKTOP.md](docs/DESKTOP.md), [docs/DISCOVERY.md](docs/DISCOVERY.md), [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md), [docs/AGENTS-AND-SYNC.md](docs/AGENTS-AND-SYNC.md), [docs/PROBES.md](docs/PROBES.md), [docs/INCIDENTS.md](docs/INCIDENTS.md), [docs/SECURITY.md](docs/SECURITY.md), [UniFi integration limits](docs/UNIFI.md), and the architecture decisions in [docs/adr](docs/adr/). Network scanning, packet capture, and performance testing are opt-in and scope-limited. UniFi and MoCA device details are only shown when capability checks or user configuration provide evidence.
 
 ## Build outputs
 
 CI publishes unsigned Windows self-contained desktop and portable ZIP artifacts. Signing is intentionally left to an operator-owned certificate and protected release secret; unsigned builds are not represented as signed.
+

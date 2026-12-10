@@ -1,0 +1,154 @@
+<Window x:Class="Nds.Desktop.UniFiSettingsDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="UniFi Network integration" Height="760" Width="940"
+        MinHeight="680" MinWidth="820" ResizeMode="CanResize"
+        WindowStartupLocation="CenterOwner" Background="{DynamicResource WindowBrush}"
+        Foreground="{DynamicResource TextBrush}" Loaded="WindowLoaded">
+    <Window.Resources>
+        <Style TargetType="TextBox">
+            <Setter Property="Padding" Value="9,7"/>
+            <Setter Property="Margin" Value="0,4,0,0"/>
+            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+        </Style>
+        <Style TargetType="PasswordBox">
+            <Setter Property="Padding" Value="9,7"/>
+            <Setter Property="Margin" Value="0,4,0,0"/>
+            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+        </Style>
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="13,8"/>
+            <Setter Property="Margin" Value="0,0,8,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+    </Window.Resources>
+    <Grid Margin="22">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <StackPanel>
+            <TextBlock Text="OPTIONAL DEVICE INTEGRATION" Foreground="{DynamicResource AccentBrush}"
+                       FontSize="11" FontWeight="SemiBold"/>
+            <TextBlock Text="UniFi Network" FontSize="24" FontWeight="SemiBold" Margin="0,5,0,0"/>
+            <TextBlock Text="Read-only requests use the local Network Integration API. No controller changes are sent."
+                       Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="0,5,0,0"/>
+        </StackPanel>
+
+        <Border Grid.Row="1" Margin="0,16,0,14" Padding="14" CornerRadius="10"
+                Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <StackPanel Grid.Column="0" Margin="0,0,12,8">
+                    <TextBlock Text="Local console address" FontWeight="SemiBold"/>
+                    <TextBox x:Name="ConsoleAddressBox" AutomationProperties.Name="Local UniFi console HTTPS address"
+                             ToolTip="For example, https://192.168.1.1"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Margin="0,0,0,8">
+                    <TextBlock Text="Network API key" FontWeight="SemiBold"/>
+                    <PasswordBox x:Name="ApiKeyBox" AutomationProperties.Name="UniFi Network API key"/>
+                </StackPanel>
+                <StackPanel Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,0,12,2">
+                    <TextBlock Text="Site" FontWeight="SemiBold"/>
+                    <ComboBox x:Name="SiteBox" IsEditable="True" Padding="8,6" Margin="0,4,0,0"
+                              Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextBrush}"
+                              BorderBrush="{DynamicResource BorderBrush}" DisplayMemberPath="Name" SelectedValuePath="Id"
+                              AutomationProperties.Name="UniFi site"/>
+                </StackPanel>
+                <Button x:Name="TestConnectionButton" Grid.Row="1" Grid.Column="2" VerticalAlignment="Bottom" Click="TestConnectionClick"
+                        Content="Test &amp; load sites"/>
+                <CheckBox x:Name="SaveSnapshotBox" Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3" Margin="0,8,0,0"
+                          Content="Save inventory snapshots locally (includes client names, IPs, and MAC addresses)"/>
+                <TextBlock x:Name="ConnectionStatusText" Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="3"
+                           Text="Not connected" Foreground="{DynamicResource MutedBrush}" Margin="0,10,0,0"
+                           TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            </Grid>
+        </Border>
+
+        <Grid Grid.Row="2">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <DockPanel Margin="0,0,0,9">
+                <TextBlock Text="Current inventory" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <Button x:Name="RefreshButton" DockPanel.Dock="Right" Content="Refresh inventory" Click="RefreshInventoryClick"/>
+            </DockPanel>
+            <TabControl Grid.Row="1" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
+                <TabItem Header="Devices">
+                    <DataGrid x:Name="DevicesGrid" IsReadOnly="True" AutoGenerateColumns="False"
+                              CanUserAddRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                              Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextBrush}"
+                              BorderThickness="0" MinHeight="180">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="NAME" Binding="{Binding Name}" Width="*"/>
+                            <DataGridTextColumn Header="MODEL" Binding="{Binding Model}" Width="110"/>
+                            <DataGridTextColumn Header="STATE" Binding="{Binding State}" Width="110"/>
+                            <DataGridTextColumn Header="IP ADDRESS" Binding="{Binding IpAddress}" Width="140"/>
+                            <DataGridTextColumn Header="FIRMWARE" Binding="{Binding FirmwareVersion}" Width="120"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </TabItem>
+                <TabItem Header="Connected clients">
+                    <DataGrid x:Name="ClientsGrid" IsReadOnly="True" AutoGenerateColumns="False"
+                              CanUserAddRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                              Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextBrush}"
+                              BorderThickness="0" MinHeight="180">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="NAME" Binding="{Binding Name}" Width="*"/>
+                            <DataGridTextColumn Header="TYPE" Binding="{Binding Type}" Width="120"/>
+                            <DataGridTextColumn Header="IP ADDRESS" Binding="{Binding IpAddress}" Width="150"/>
+                            <DataGridTextColumn Header="MAC ADDRESS" Binding="{Binding MacAddress}" Width="160"/>
+                            <DataGridTextColumn Header="CONNECTED" Binding="{Binding ConnectedAt}" Width="170"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </TabItem>
+                <TabItem Header="WAN interfaces">
+                    <DataGrid x:Name="WansGrid" IsReadOnly="True" AutoGenerateColumns="False"
+                              CanUserAddRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                              Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextBrush}"
+                              BorderThickness="0" MinHeight="180">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="NAME" Binding="{Binding Name}" Width="*"/>
+                            <DataGridTextColumn Header="INTERFACE ID" Binding="{Binding Id}" Width="*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </TabItem>
+            </TabControl>
+        </Grid>
+
+        <Grid Grid.Row="3" Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel>
+                <TextBlock Text="Events: unavailable. The reviewed public Network API documents read endpoints for application info, sites, devices, clients, and WAN interface definitions; it does not document a general event feed."
+                           Foreground="{DynamicResource MutedBrush}" FontSize="11" TextWrapping="Wrap"/>
+                <TextBlock x:Name="LastRefreshText" Text="No inventory loaded" Foreground="{DynamicResource MutedBrush}"
+                           FontSize="11" Margin="0,5,0,0"/>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Bottom">
+                <Button x:Name="DisconnectButton" Content="Disconnect" Click="DisconnectClick"/>
+                <Button x:Name="SaveButton" Content="Save" Click="SaveClick" Margin="0"/>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>
+

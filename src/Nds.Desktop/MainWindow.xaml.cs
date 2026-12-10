@@ -5,6 +5,7 @@ using System.Windows.Media;
 using Microsoft.Win32;
 using Nds.Core;
 using Nds.Diagnostics;
+using Nds.Integrations;
 using Nds.Storage;
 using Forms = System.Windows.Forms;
 using WpfButton = System.Windows.Controls.Button;
@@ -16,15 +17,18 @@ public partial class MainWindow : Window
     private readonly DashboardViewModel _viewModel;
     private readonly TopologyViewModel _topologyViewModel;
     private readonly SqliteEventStore _store;
+    private readonly IUniFiCredentialStore _uniFiCredentialStore;
     private readonly Forms.NotifyIcon _trayIcon;
     private bool _isClosing;
 
-    public MainWindow(DashboardViewModel viewModel, TopologyViewModel topologyViewModel, SqliteEventStore store)
+    public MainWindow(DashboardViewModel viewModel, TopologyViewModel topologyViewModel, SqliteEventStore store,
+        IUniFiCredentialStore uniFiCredentialStore)
     {
         InitializeComponent();
         _viewModel = viewModel;
         _topologyViewModel = topologyViewModel;
         _store = store;
+        _uniFiCredentialStore = uniFiCredentialStore;
         DataContext = viewModel;
         TopologyTab.DataContext = topologyViewModel;
         _trayIcon = CreateTrayIcon();
@@ -51,6 +55,12 @@ public partial class MainWindow : Window
     }
 
     private void IncidentsClick(object sender, RoutedEventArgs e) => ContentTabs.SelectedIndex = 1;
+
+    private void UniFiSettingsClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new UniFiSettingsDialog(_store, _uniFiCredentialStore) { Owner = this };
+        dialog.ShowDialog();
+    }
 
     private async void TrustAgentClick(object sender, RoutedEventArgs e)
     {
@@ -248,3 +258,4 @@ public partial class MainWindow : Window
         Activate();
     }
 }
+

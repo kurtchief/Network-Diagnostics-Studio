@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Nds.Core;
 using Nds.Desktop;
 using Nds.Diagnostics;
+using Nds.Integrations;
 using Nds.Probes;
 using Nds.Storage;
 
@@ -55,6 +56,7 @@ public partial class App : System.Windows.Application
                     services.AddSingleton<IProbe, TcpProbe>();
                     services.AddSingleton<IProbe, HttpsProbe>();
                     services.AddSingleton<IProbeScheduler, ProbeScheduler>();
+                    services.AddSingleton<IUniFiCredentialStore, WindowsUniFiCredentialStore>();
                     services.AddSingleton<DashboardViewModel>();
                     services.AddSingleton<TopologyViewModel>();
                     services.AddSingleton<MainWindow>();
@@ -93,3 +95,4 @@ public partial class App : System.Windows.Application
         return Path.Combine(localData, "NetworkDiagnosticsStudio", "studio.db");
     }
 }
+

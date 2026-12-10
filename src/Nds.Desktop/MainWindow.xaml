@@ -92,6 +92,7 @@
                             <TextBlock Text="{Binding StatusBadge}" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}"/>
                         </StackPanel>
                     </Border>
+                    <Button Content="UniFi" Style="{StaticResource SecondaryButton}" Click="UniFiSettingsClick" Margin="0,0,9,0"/>
                     <Button Content="◐  Theme" Style="{StaticResource SecondaryButton}" Click="ThemeClick" Margin="0,0,9,0"/>
                     <Button Content="＋  Add target" Style="{StaticResource SecondaryButton}" Click="AddTargetClick" Margin="0,0,9,0"/>
                     <Button Content="▶  Start" Style="{StaticResource PrimaryButton}" Command="{Binding StartCommand}"/>
@@ -467,3 +468,4 @@
         </Grid>
     </Grid>
 </Window>
+

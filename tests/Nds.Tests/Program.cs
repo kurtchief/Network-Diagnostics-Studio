@@ -13,6 +13,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Nds.Agent;
 using Nds.Core;
 using Nds.Diagnostics;
+using Nds.Integrations;
 using Nds.Probes;
 using Nds.Storage;
 
@@ -23,6 +24,10 @@ var tests = new (string Name, Func<Task> Run)[]
     ("TCP loopback success", TcpLoopbackSuccess),
     ("probe timeout", ProbeTimeout),
     ("HTTPS connection error", HttpsConnectionError),
+    ("UniFi local Network API fixtures, pagination, and read-only calls", UniFiApiFixtures),
+    ("UniFi authentication, unsupported endpoint, and throttling errors", UniFiApiErrors),
+    ("UniFi configuration rejects insecure or unbounded options", UniFiOptionsValidation),
+    ("UniFi request spacing is enforced", UniFiRequestSpacing),
     ("scheduler cancellation and fault isolation", SchedulerCancellation),
     ("SQLite persistence, migration, restart, retention, and backup", StorageRoundTrip),
     ("agent telemetry batch validation rejects malformed data", AgentBatchValidation),
@@ -57,6 +62,132 @@ static Task TargetValidation()
     Throws<ArgumentException>(() => new MonitorTarget("x", "bad https", ProbeKind.Https, "host").Validate());
     Throws<ArgumentOutOfRangeException>(() => new ProbeOptions(TimeSpan.Zero, TimeSpan.FromSeconds(1)).Validate());
     return Task.CompletedTask;
+}
+
+static async Task UniFiApiFixtures()
+{
+    const string siteId = "9de4a6e6-8d6b-4ab1-9f83-10c73e390c56";
+    const string apiKey = "fixture-key-not-a-real-secret";
+    using var handler = new FixtureHttpMessageHandler(
+        JsonResponse(HttpStatusCode.OK, "{\"applicationVersion\":\"11.0.97\"}"),
+        JsonResponse(HttpStatusCode.OK, "{\"count\":1,\"data\":[{\"id\":\"" + siteId + "\",\"name\":\"Home\",\"internalReference\":\"local\"}],\"limit\":1,\"offset\":0,\"totalCount\":1}"),
+        JsonResponse(HttpStatusCode.OK, "{\"count\":1,\"data\":[{\"id\":\"device-a\",\"name\":\"Fixture gateway\",\"state\":\"ONLINE\",\"model\":\"Fixture model\",\"firmwareVersion\":\"fixture-version\",\"ipAddress\":\"192.0.2.1\",\"macAddress\":\"00:11:22:33:44:55\",\"supported\":true}],\"limit\":1,\"offset\":0,\"totalCount\":2}"),
+        JsonResponse(HttpStatusCode.OK, "{\"count\":1,\"data\":[{\"id\":\"device-b\",\"name\":\"Access point\",\"state\":\"ONLINE\",\"model\":\"Fixture AP\",\"supported\":true}],\"limit\":1,\"offset\":1,\"totalCount\":2}"),
+        JsonResponse(HttpStatusCode.OK, "{\"count\":1,\"data\":[{\"id\":\"client-a\",\"name\":\"Laptop\",\"type\":\"WIRELESS\",\"ipAddress\":\"192.0.2.20\",\"macAddress\":\"00:11:22:33:44:66\",\"connectedAt\":\"2026-12-10T12:00:00Z\"}],\"limit\":1,\"offset\":0,\"totalCount\":1}"),
+        JsonResponse(HttpStatusCode.OK, "{\"count\":1,\"data\":[{\"id\":\"wan-a\",\"name\":\"Primary WAN\"}],\"limit\":1,\"offset\":0,\"totalCount\":1}"));
+    var options = new UniFiNetworkOptions(new Uri("https://console.example/"), PageSize: 1,
+        MaximumItems: 2, MinimumRequestSpacing: TimeSpan.Zero);
+    using var client = new UniFiNetworkClient(options, apiKey, handler);
+
+    var (application, sites) = await client.TestConnectionAsync();
+    Equal("11.0.97", application.NetworkVersion);
+    Equal(1, sites.Count);
+    Equal("Home", sites[0].Name);
+    var devices = await client.GetAdoptedDevicesAsync(siteId);
+    Equal(2, devices.Count);
+    Equal("ONLINE", devices[0].State);
+    var clients = await client.GetConnectedClientsAsync(siteId);
+    Equal("Laptop", clients[0].Name);
+    var wans = await client.GetWanInterfacesAsync(siteId);
+    Equal("Primary WAN", wans[0].Name);
+
+    Equal(6, handler.Requests.Count);
+    True(handler.Requests.All(request => request.Method == HttpMethod.Get), "The UniFi connector issued a non-GET request.");
+    True(handler.Requests.All(request => request.ApiKey == apiKey), "The API key was not attached to each documented read request.");
+    Equal("/proxy/network/integration/v1/info", handler.Requests[0].Uri!.AbsolutePath);
+    Equal("/proxy/network/integration/v1/sites", handler.Requests[1].Uri!.AbsolutePath);
+    Equal("?offset=0&limit=1", handler.Requests[2].Uri!.Query);
+    Equal("/proxy/network/integration/v1/sites/" + siteId + "/devices", handler.Requests[2].Uri!.AbsolutePath);
+}
+
+static async Task UniFiApiErrors()
+{
+    var cases = new (HttpStatusCode Status, UniFiFailureKind Kind)[]
+    {
+        (HttpStatusCode.Unauthorized, UniFiFailureKind.Unauthorized),
+        (HttpStatusCode.Forbidden, UniFiFailureKind.Forbidden),
+        (HttpStatusCode.NotFound, UniFiFailureKind.Unsupported),
+        (HttpStatusCode.TooManyRequests, UniFiFailureKind.Throttled),
+        (HttpStatusCode.Redirect, UniFiFailureKind.Unsupported)
+    };
+
+    foreach (var item in cases)
+    {
+        using var handler = new FixtureHttpMessageHandler(new HttpResponseMessage(item.Status));
+        using var client = new UniFiNetworkClient(
+            new UniFiNetworkOptions(new Uri("https://console.example/"), MinimumRequestSpacing: TimeSpan.Zero),
+            "private-fixture-key", handler);
+        var error = await CaptureAsync<UniFiApiException>(() => client.GetSitesAsync());
+        Equal(item.Kind, error.Kind);
+        True(!error.Message.Contains("private-fixture-key", StringComparison.Ordinal), "The API key appeared in an error message.");
+        Equal(1, handler.Requests.Count);
+    }
+
+    using var missingKeyHandler = new FixtureHttpMessageHandler();
+    using var missingKeyClient = new UniFiNetworkClient(
+        new UniFiNetworkOptions(new Uri("https://console.example/"), MinimumRequestSpacing: TimeSpan.Zero), null,
+        missingKeyHandler);
+    var missingKeyError = await CaptureAsync<UniFiApiException>(() => missingKeyClient.GetSitesAsync());
+    Equal(UniFiFailureKind.MissingCredential, missingKeyError.Kind);
+    Equal(0, missingKeyHandler.Requests.Count);
+
+    using var boundedHandler = new FixtureHttpMessageHandler(
+        JsonResponse(HttpStatusCode.OK, "{\"data\":[{\"id\":\"a\",\"name\":\"A\"},{\"id\":\"b\",\"name\":\"B\"}],\"totalCount\":99}"),
+        JsonResponse(HttpStatusCode.OK, "{\"data\":[{\"id\":\"c\",\"name\":\"C\"}],\"totalCount\":99}"));
+    using var boundedClient = new UniFiNetworkClient(
+        new UniFiNetworkOptions(new Uri("https://console.example/"), PageSize: 2, MaximumItems: 3,
+            MinimumRequestSpacing: TimeSpan.Zero), "fixture-key", boundedHandler);
+    var boundedSites = await boundedClient.GetSitesAsync();
+    Equal(3, boundedSites.Count);
+    Equal(2, boundedHandler.Requests.Count);
+    Equal("?offset=2&limit=1", boundedHandler.Requests[1].Uri!.Query);
+
+    using var emptyPageHandler = new FixtureHttpMessageHandler(JsonResponse(HttpStatusCode.OK,
+        "{\"count\":0,\"data\":[],\"limit\":100,\"offset\":0,\"totalCount\":1}"));
+    using var emptyPageClient = new UniFiNetworkClient(
+        new UniFiNetworkOptions(new Uri("https://console.example/"), MinimumRequestSpacing: TimeSpan.Zero),
+        "fixture-key", emptyPageHandler);
+    Equal(0, (await emptyPageClient.GetSitesAsync()).Count);
+    Equal(1, emptyPageHandler.Requests.Count);
+}
+
+static Task UniFiOptionsValidation()
+{
+    Throws<ArgumentException>(() => new UniFiNetworkOptions(new Uri("http://console.example/")).Validate());
+    Throws<ArgumentException>(() => new UniFiNetworkOptions(new Uri("https://user:pass@console.example/")).Validate());
+    Throws<ArgumentException>(() => new UniFiNetworkOptions(new Uri("https://console.example/proxy/network/")).Validate());
+    Throws<ArgumentOutOfRangeException>(() => new UniFiNetworkOptions(new Uri("https://console.example/"), PageSize: 201).Validate());
+    using var handler = new FixtureHttpMessageHandler();
+    using var client = new UniFiNetworkClient(new UniFiNetworkOptions(new Uri("https://console.example/")), "fixture-key", handler);
+    Throws<ArgumentException>(() => client.GetAdoptedDevicesAsync("not-a-guid"));
+    Equal(0, handler.Requests.Count);
+    return Task.CompletedTask;
+}
+
+static async Task UniFiRequestSpacing()
+{
+    var page = "{\"count\":1,\"data\":[{\"id\":\"9de4a6e6-8d6b-4ab1-9f83-10c73e390c56\",\"name\":\"Fixture site\"}],\"totalCount\":1}";
+    using var handler = new FixtureHttpMessageHandler(
+        JsonResponse(HttpStatusCode.OK, page), JsonResponse(HttpStatusCode.OK, page));
+    using var client = new UniFiNetworkClient(new UniFiNetworkOptions(new Uri("https://console.example/")), "fixture-key", handler);
+
+    await client.GetSitesAsync();
+    await client.GetSitesAsync();
+
+    True(handler.Requests[1].SentAtUtc - handler.Requests[0].SentAtUtc >= TimeSpan.FromMilliseconds(200),
+        "The local UniFi request throttle did not enforce its configured spacing.");
+}
+
+static HttpResponseMessage JsonResponse(HttpStatusCode statusCode, string json) => new(statusCode)
+{
+    Content = new StringContent(json, Encoding.UTF8, "application/json")
+};
+
+static async Task<TException> CaptureAsync<TException>(Func<Task> action) where TException : Exception
+{
+    try { await action(); }
+    catch (TException exception) { return exception; }
+    throw new InvalidOperationException($"Expected {typeof(TException).Name}.");
 }
 
 static async Task DnsResults()
@@ -795,6 +926,25 @@ static async Task ThrowsAsync<T>(Func<Task> action) where T : Exception
     throw new InvalidOperationException($"Expected exception {typeof(T).Name}.");
 }
 
+sealed class FixtureHttpMessageHandler(params HttpResponseMessage[] responses) : HttpMessageHandler
+{
+    private readonly Queue<HttpResponseMessage> _responses = new(responses);
+
+    public List<RecordedHttpRequest> Requests { get; } = [];
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var apiKey = request.Headers.TryGetValues("X-API-KEY", out var values) ? values.Single() : null;
+        Requests.Add(new RecordedHttpRequest(request.Method, request.RequestUri, apiKey, DateTimeOffset.UtcNow));
+        return Task.FromResult(_responses.Count > 0
+            ? _responses.Dequeue()
+            : throw new InvalidOperationException("No HTTP fixture response was queued."));
+    }
+}
+
+sealed record RecordedHttpRequest(HttpMethod Method, Uri? Uri, string? ApiKey, DateTimeOffset SentAtUtc);
+
 sealed class SlowProbe : TimedProbe
 {
     public override ProbeKind Kind => ProbeKind.Dns;
@@ -947,3 +1097,4 @@ sealed class TestCertificateLease(X509Certificate2 certificate, Action? cleanup)
         cleanup?.Invoke();
     }
 }
+

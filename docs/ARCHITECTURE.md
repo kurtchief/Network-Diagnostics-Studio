@@ -6,7 +6,7 @@ The solution separates platform-neutral monitoring and analysis from Windows UI 
 - `Nds.Probes`: ICMP, DNS, TCP, and HTTPS implementations plus bounded scheduling.
 - `Nds.Storage`: versioned SQLite schema (currently version 5), retention, and durable event/incident/device/agent persistence.
 - `Nds.Diagnostics`: local adapter/route/neighbor inventory, explicitly bounded subnet discovery, and report exporters.
-- `Nds.Integrations`: opt-in UniFi and Hitron capability adapters.
+- `Nds.Integrations`: opt-in UniFi and Hitron capability adapters. UniFi uses documented local Network Integration API GET requests only; interface definitions are not treated as live health and private endpoints are not used.
 - `Nds.Agent`: Windows service/console agent, HTTPS mutual-TLS controller, and durable sync API.
 - `Nds.Desktop`: Windows WPF dashboard.
 - `Nds.Tests`: deterministic cross-platform integration test harness; no real network is required for scenario tests.
@@ -18,3 +18,4 @@ The local data flow is probes -> immutable timestamped samples -> SQLite -> inci
 The core libraries target `net10.0` and have no Windows UI dependency. Only WPF and Windows service hosting target Windows. Network I/O always has timeouts and caller cancellation. Any task with unbounded result size is rejected at configuration boundaries. Simulation is a development/test source and is visibly identified in output.
 
 Subnet discovery is an operator-triggered service. It validates user authorization and requires the requested IPv4 CIDR to fit inside a prefix assigned to the selected local adapter, with a maximum of 256 addresses and concurrency of 32. Adapter inventory is broader than scanning: it can display IPv4/IPv6 addresses, but current discovery probes IPv4 ICMP only. The vendor database is empty unless the operator selects a local CSV.
+
