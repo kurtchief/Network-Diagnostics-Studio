@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Nds.Agent/Nds.Agent.csproj" />
+    <Project Path="src/Nds.Core/Nds.Core.csproj" />
+    <Project Path="src/Nds.Desktop/Nds.Desktop.csproj" />
+    <Project Path="src/Nds.Diagnostics/Nds.Diagnostics.csproj" />
+    <Project Path="src/Nds.Integrations/Nds.Integrations.csproj" />
+    <Project Path="src/Nds.Probes/Nds.Probes.csproj" />
+    <Project Path="src/Nds.Storage/Nds.Storage.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Nds.Tests/Nds.Tests.csproj" />
+  </Folder>
+</Solution>

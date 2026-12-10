@@ -1,0 +1,37 @@
+# Network Diagnostics Studio
+
+Network Diagnostics Studio is a local-first Windows network monitor and incident investigation tool. Its shared engine runs on .NET 10 and keeps device-specific integrations optional. No telemetry is sent to a cloud service.
+
+## Current state
+
+The product is under active development. See [docs/PROGRESS.md](docs/PROGRESS.md) for milestone evidence and known validation limits. Simulated observations are labeled as simulated throughout the app and reports.
+
+## Development setup
+
+- .NET 10 SDK (the repository was scaffolded with 10.0.404; use the latest supported servicing release).
+- Windows 10/11 for the WPF desktop and Windows service packaging.
+- Git and PowerShell 7 are recommended.
+
+Build and run the cross-platform test harness:
+
+```powershell
+dotnet restore NetworkDiagnosticsStudio.slnx
+dotnet build NetworkDiagnosticsStudio.slnx --configuration Release
+dotnet run --project tests/Nds.Tests/Nds.Tests.csproj --configuration Release
+```
+
+Run the desktop app on Windows:
+
+```powershell
+dotnet run --project src/Nds.Desktop/Nds.Desktop.csproj
+```
+
+The database defaults to `%LOCALAPPDATA%\NetworkDiagnosticsStudio\studio.db`. Use `--db <path>` to choose a test or portable database location. The agent accepts explicit configuration via command-line options and environment variables; never put credentials in source control.
+
+## Design and security
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SECURITY.md](docs/SECURITY.md), and the architecture decisions in [docs/adr](docs/adr/). Network scanning, packet capture, and performance testing are opt-in and scope-limited. UniFi and MoCA device details are only shown when capability checks or user configuration provide evidence.
+
+## Build outputs
+
+CI publishes unsigned Windows self-contained desktop and portable ZIP artifacts. Signing is intentionally left to an operator-owned certificate and protected release secret; unsigned builds are not represented as signed.

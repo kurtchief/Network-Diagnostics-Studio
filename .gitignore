@@ -1,0 +1,17 @@
+**/bin/
+**/obj/
+**/.vs/
+**/TestResults/
+*.user
+*.suo
+*.db
+*.db-shm
+*.db-wal
+*.log
+artifacts/
+publish/
+*.pfx
+*.p12
+*.cer
+*.key
+.idea/

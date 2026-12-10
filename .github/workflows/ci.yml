@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "codex/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet restore NetworkDiagnosticsStudio.slnx
+      - run: dotnet build NetworkDiagnosticsStudio.slnx --configuration Release --no-restore
+      - run: dotnet run --project tests/Nds.Tests/Nds.Tests.csproj --configuration Release --no-build
+      - name: Publish desktop portable package
+        run: dotnet publish src/Nds.Desktop/Nds.Desktop.csproj -c Release -r win-x64 --self-contained true -o artifacts/desktop
+      - name: Create portable ZIP
+        run: Compress-Archive -Path artifacts/desktop/* -DestinationPath artifacts/NetworkDiagnosticsStudio-win-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NetworkDiagnosticsStudio-win-x64
+          path: artifacts/NetworkDiagnosticsStudio-win-x64.zip
+
+  ubuntu-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet restore tests/Nds.Tests/Nds.Tests.csproj
+      - run: dotnet run --project tests/Nds.Tests/Nds.Tests.csproj --configuration Release
