@@ -4,6 +4,8 @@
     <ProjectReference Include="..\Nds.Core\Nds.Core.csproj" />
     <ProjectReference Include="..\Nds.Probes\Nds.Probes.csproj" />
     <ProjectReference Include="..\Nds.Storage\Nds.Storage.csproj" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" />
   </ItemGroup>
 
   <PropertyGroup>

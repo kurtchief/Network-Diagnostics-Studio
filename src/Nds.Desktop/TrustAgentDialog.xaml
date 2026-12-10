@@ -1,0 +1,36 @@
+<Window x:Class="Nds.Desktop.TrustAgentDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Trust remote agent" Width="560" SizeToContent="Height" WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize" Background="{DynamicResource WindowBrush}" Foreground="{DynamicResource TextBrush}">
+    <Grid Margin="28">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <TextBlock Text="Trust a remote monitoring agent" FontSize="22" FontWeight="SemiBold"/>
+        <TextBlock Grid.Row="1" Text="Enter the agent ID from its local configuration and the public certificate thumbprint. The private key stays on the agent." Foreground="{DynamicResource MutedBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,5,0,14"/>
+        <TextBlock Grid.Row="2" Text="Agent ID" Style="{StaticResource FieldLabel}" Margin="0,0,0,5"/>
+        <TextBox x:Name="IdBox" Grid.Row="2" Style="{StaticResource InputBox}" Margin="0,22,0,0"/>
+        <TextBlock Grid.Row="3" Text="Display name" Style="{StaticResource FieldLabel}" Margin="0,8,0,5"/>
+        <TextBox x:Name="NameBox" Grid.Row="3" Style="{StaticResource InputBox}" Margin="0,30,0,0"/>
+        <TextBlock Grid.Row="4" Text="Client certificate SHA-1 or SHA-256 thumbprint" Style="{StaticResource FieldLabel}" Margin="0,8,0,5"/>
+        <TextBox x:Name="ThumbprintBox" Grid.Row="4" Style="{StaticResource InputBox}" Margin="0,30,0,0"/>
+        <Grid Grid.Row="5" Margin="0,8,0,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <StackPanel><TextBlock Text="Connection type" Style="{StaticResource FieldLabel}" Margin="0,0,0,5"/>
+                <ComboBox x:Name="ConnectionTypeBox" Style="{StaticResource InputCombo}"><ComboBoxItem Content="wired"/><ComboBoxItem Content="wifi"/><ComboBoxItem Content="unknown"/></ComboBox></StackPanel>
+            <StackPanel Grid.Column="2"><TextBlock Text="Access point ID (optional)" Style="{StaticResource FieldLabel}" Margin="0,0,0,5"/>
+                <TextBox x:Name="AccessPointBox" Style="{StaticResource InputBox}"/></StackPanel>
+        </Grid>
+        <TextBlock Grid.Row="6" Text="Topology segment (optional, e.g. MoCA backhaul)" Style="{StaticResource FieldLabel}" Margin="0,8,0,5"/>
+        <TextBox Grid.Row="6" x:Name="TopologySegmentBox" Style="{StaticResource InputBox}" Margin="0,30,0,0"/>
+        <StackPanel Grid.Row="7" Margin="0,8,0,0">
+            <TextBlock x:Name="ErrorText" Foreground="{DynamicResource DangerBrush}" FontSize="12" TextWrapping="Wrap"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+                <Button Content="Cancel" Style="{StaticResource SecondaryButton}" IsCancel="True" Margin="0,0,8,0"/>
+                <Button Content="Trust agent" Style="{StaticResource PrimaryButton}" IsDefault="True" Click="TrustClick"/>
+            </StackPanel>
+        </StackPanel>
+    </Grid>
+</Window>

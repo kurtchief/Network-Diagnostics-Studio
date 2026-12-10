@@ -26,11 +26,11 @@ Run the desktop app on Windows:
 dotnet run --project src/Nds.Desktop/Nds.Desktop.csproj
 ```
 
-The database defaults to `%LOCALAPPDATA%\NetworkDiagnosticsStudio\studio.db`. Use `--db <path>` to choose a test or portable database location. The agent accepts explicit configuration via command-line options and environment variables; never put credentials in source control.
+The desktop database defaults to `%LOCALAPPDATA%\NetworkDiagnosticsStudio\studio.db`. Use `--db <path>` to choose a test or portable database location. The optional Windows monitoring service is configured through a local JSON file and certificates in the Windows certificate store. Start with [docs/AGENTS-AND-SYNC.md](docs/AGENTS-AND-SYNC.md); its controller and agent commands require an operator-managed certificate chain and explicit agent enrollment.
 
 ## Design and security
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DESKTOP.md](docs/DESKTOP.md), [docs/DISCOVERY.md](docs/DISCOVERY.md), [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md), [docs/PROBES.md](docs/PROBES.md), [docs/INCIDENTS.md](docs/INCIDENTS.md), [docs/SECURITY.md](docs/SECURITY.md), and the architecture decisions in [docs/adr](docs/adr/). Network scanning, packet capture, and performance testing are opt-in and scope-limited. UniFi and MoCA device details are only shown when capability checks or user configuration provide evidence.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DESKTOP.md](docs/DESKTOP.md), [docs/DISCOVERY.md](docs/DISCOVERY.md), [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md), [docs/AGENTS-AND-SYNC.md](docs/AGENTS-AND-SYNC.md), [docs/PROBES.md](docs/PROBES.md), [docs/INCIDENTS.md](docs/INCIDENTS.md), [docs/SECURITY.md](docs/SECURITY.md), and the architecture decisions in [docs/adr](docs/adr/). Network scanning, packet capture, and performance testing are opt-in and scope-limited. UniFi and MoCA device details are only shown when capability checks or user configuration provide evidence.
 
 ## Build outputs
 

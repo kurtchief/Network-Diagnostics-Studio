@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added the Windows service-capable distributed agent, certificate-authenticated HTTPS controller, explicit enrollment/revocation, bounded durable outbox, retry/replay deduplication, clock alignment, cross-agent incident correlation, and desktop agent management.
+- Added M7 validation and operator/security guidance for certificate provisioning, service deployment, offline sync, and controller firewall scope.
 - Added bounded incident-triggered network/Wi-Fi snapshots, ICMP TTL tracing, system-versus-configured-resolver comparisons, persisted diagnostic results, and CSV/JSON/HTML/PDF incident exports with evidence, uncertainty, samples, suggestions, and topology context.
 - Hardened CSV exports against spreadsheet formula execution and documented provider limits, unsupported cases, report formats, and pending hardware/viewer validation.
 - Added the WPF monitoring dashboard with persistent targets, live probe history, incident views, theme switching, tray controls, and desktop view-model coverage.

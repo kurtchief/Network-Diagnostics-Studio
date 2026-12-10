@@ -49,4 +49,12 @@ public sealed class IncidentStoreCoordinator(IEventStore store, IncidentCorrelat
         }
         finally { _gate.Release(); }
     }
+
+    public async Task RefreshFromStoreAsync(CancellationToken cancellationToken = default)
+    {
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try { correlator.Restore(await store.GetIncidentsAsync(cancellationToken).ConfigureAwait(false)); }
+        finally { _gate.Release(); }
+    }
 }

@@ -23,6 +23,7 @@ public sealed class DashboardViewModel : ObservableObject, IAsyncDisposable
     private Task? _monitorTask;
     private IncidentRecord? _selectedIncident;
     private IncidentRow? _selectedIncidentRow;
+    private AgentRow? _selectedAgentRow;
     private bool _isRunning;
     private string _statusText = "Add one or more targets to begin monitoring.";
     private DateTimeOffset? _lastUpdated;
@@ -43,6 +44,8 @@ public sealed class DashboardViewModel : ObservableObject, IAsyncDisposable
         StartCommand = new AsyncCommand(StartMonitoringAsync, () => Targets.Count > 0 && !IsRunning);
         StopCommand = new AsyncCommand(StopMonitoringAsync, () => IsRunning);
         RefreshDiagnosticsCommand = new AsyncCommand(() => RefreshSelectedDiagnosticsAsync());
+        RefreshAgentsCommand = new AsyncCommand(() => RefreshRemoteDataAsync());
+        RevokeAgentCommand = new AsyncCommand(RevokeSelectedAgentAsync, () => SelectedAgentRow is not null);
         RemoveTargetCommand = new RelayCommand(RemoveTarget, value => value is MonitorTarget && !IsRunning);
     }
 
@@ -50,12 +53,15 @@ public sealed class DashboardViewModel : ObservableObject, IAsyncDisposable
     public ObservableCollection<ProbeSampleRow> RecentSamples { get; } = [];
     public ObservableCollection<IncidentRow> Incidents { get; } = [];
     public ObservableCollection<DiagnosticRow> SelectedDiagnostics { get; } = [];
+    public ObservableCollection<AgentRow> Agents { get; } = [];
     public IReadOnlyList<ProbeSample> ChartSamples => _history.Where(s => s.Succeeded && s.LatencyMs is not null)
         .TakeLast(60).ToArray();
 
     public AsyncCommand StartCommand { get; }
     public AsyncCommand StopCommand { get; }
     public AsyncCommand RefreshDiagnosticsCommand { get; }
+    public AsyncCommand RefreshAgentsCommand { get; }
+    public AsyncCommand RevokeAgentCommand { get; }
     public RelayCommand RemoveTargetCommand { get; }
 
     public bool IsRunning
@@ -116,6 +122,18 @@ public sealed class DashboardViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    public AgentRow? SelectedAgentRow
+    {
+        get => _selectedAgentRow;
+        set
+        {
+            if (!Set(ref _selectedAgentRow, value)) return;
+            RevokeAgentCommand.NotifyCanExecuteChanged();
+        }
+    }
+
+    public int AgentCount => Agents.Count;
+
     public string ThemeName { get => _themeName; set => Set(ref _themeName, value); }
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
@@ -139,8 +157,112 @@ public sealed class DashboardViewModel : ObservableObject, IAsyncDisposable
             }
         }
         RefreshIncidents();
+        await RefreshRemoteDataAsync(cancellationToken).ConfigureAwait(true);
         Raise(nameof(TargetCount));
         StartCommand.NotifyCanExecuteChanged();
+    }
+
+    public async Task TrustAgentAsync(string id, string name, string thumbprint, string connectionType = "wired",
+        string? accessPointId = null, string? topologySegment = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        var normalizedId = id.Trim();
+        var normalizedName = name.Trim();
+        if (normalizedId.Length > 128 || normalizedName.Length > 128)
+            throw new ArgumentException("Agent ID and name may contain at most 128 characters.");
+        if (string.IsNullOrWhiteSpace(connectionType) || connectionType.Length > 64
+            || accessPointId?.Length > 128 || topologySegment?.Length > 128)
+            throw new ArgumentException("Agent topology profile fields are invalid.");
+        var normalizedThumbprint = NormalizeCertificateThumbprint(thumbprint);
+        var agents = await _store.GetAgentsAsync(cancellationToken).ConfigureAwait(true);
+        if (agents.Any(agent => !string.Equals(agent.Id, normalizedId, StringComparison.Ordinal)
+            && string.Equals(NormalizeOptionalThumbprint(agent.IdentityThumbprint), normalizedThumbprint, StringComparison.Ordinal)))
+            throw new InvalidOperationException("This certificate is already trusted for another agent ID.");
+        await _store.SaveAgentAsync(new AgentRecord(normalizedId, normalizedName, normalizedThumbprint,
+            agents.FirstOrDefault(agent => string.Equals(agent.Id, normalizedId, StringComparison.Ordinal))?.LastSeenUtc,
+            agents.FirstOrDefault(agent => string.Equals(agent.Id, normalizedId, StringComparison.Ordinal))?.ClockSkewMs,
+            "trusted", connectionType.Trim(), string.IsNullOrWhiteSpace(accessPointId) ? null : accessPointId.Trim(),
+            string.IsNullOrWhiteSpace(topologySegment) ? null : topologySegment.Trim()),
+            cancellationToken).ConfigureAwait(true);
+        await RefreshAgentsAsync(cancellationToken).ConfigureAwait(true);
+        StatusText = $"Agent {normalizedName} is trusted in this local database. Configure the controller to use this same database.";
+    }
+
+    public async Task RefreshAgentsAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var selectedId = SelectedAgentRow?.Agent.Id;
+            var records = await _store.GetAgentsAsync(cancellationToken).ConfigureAwait(true);
+            Agents.Clear();
+            foreach (var agent in records) Agents.Add(new AgentRow(agent));
+            SelectedAgentRow = Agents.FirstOrDefault(row => row.Agent.Id == selectedId) ?? Agents.FirstOrDefault();
+            Raise(nameof(AgentCount));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Could not load trusted agent identities.");
+            StatusText = "Agent identities could not be loaded from the local database.";
+        }
+    }
+
+    public async Task RefreshRemoteDataAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await _coordinator.RefreshFromStoreAsync(cancellationToken).ConfigureAwait(true);
+            RefreshIncidents();
+            var records = await _store.GetRecentSamplesAsync(500, cancellationToken).ConfigureAwait(true);
+            RecentSamples.Clear();
+            _history.Clear();
+            LastUpdated = null;
+            Raise(nameof(LastUpdatedText));
+            Raise(nameof(SuccessRateText));
+            Raise(nameof(AverageLatencyText));
+            Raise(nameof(ChartSamples));
+            foreach (var sample in records.Reverse()) AddSample(sample);
+            await RefreshAgentsAsync(cancellationToken).ConfigureAwait(true);
+            StatusText = $"Refreshed {records.Count} recent telemetry samples and {Agents.Count} trusted agent identities.";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Could not refresh remote samples and incidents.");
+            StatusText = "Remote telemetry could not be refreshed from the local database.";
+        }
+    }
+
+    public async Task RevokeSelectedAgentAsync()
+    {
+        if (SelectedAgentRow is null) return;
+        var id = SelectedAgentRow.Agent.Id;
+        try
+        {
+            await _store.DeleteAgentAsync(id).ConfigureAwait(true);
+            SelectedAgentRow = null;
+            await RefreshAgentsAsync().ConfigureAwait(true);
+            StatusText = $"Agent {id} was removed from the local trust list. Existing telemetry remains stored.";
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not revoke agent {AgentId}.", id);
+            StatusText = "The agent trust record could not be removed.";
+        }
+    }
+
+    private static string NormalizeCertificateThumbprint(string value)
+    {
+        var normalized = new string((value ?? string.Empty).Where(character => !char.IsWhiteSpace(character)).ToArray()).ToUpperInvariant();
+        if (normalized.Length is not (40 or 64) || normalized.Any(character => !Uri.IsHexDigit(character)))
+            throw new FormatException("Enter a 40- or 64-character hexadecimal certificate thumbprint.");
+        return normalized;
+    }
+
+    private static string NormalizeOptionalThumbprint(string? value)
+    {
+        try { return value is null ? string.Empty : NormalizeCertificateThumbprint(value); }
+        catch (FormatException) { return string.Empty; }
     }
 
     public async Task AddTargetAsync(MonitorTarget target, CancellationToken cancellationToken = default)
@@ -351,6 +473,26 @@ public sealed record DiagnosticRow(DiagnosticRecord Diagnostic)
         {
             try { return JsonDocument.Parse(Diagnostic.PayloadJson).RootElement.ToString(); }
             catch (JsonException) { return Diagnostic.PayloadJson; }
+        }
+    }
+}
+
+public sealed record AgentRow(AgentRecord Agent)
+{
+    public string Id => Agent.Id;
+    public string Name => Agent.Name;
+    public string ConnectionType => Agent.ConnectionType;
+    public string TopologySegmentText => Agent.TopologySegment ?? "—";
+    public string CertificateThumbprint => Agent.IdentityThumbprint ?? "Not enrolled";
+    public string LastSeenText => Agent.LastSeenUtc is { } seen ? seen.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss 'UTC'") : "Never";
+    public string ClockSkewText => Agent.ClockSkewMs is { } skew ? $"{skew:+0.0;-0.0;0.0} ms" : "Unknown";
+    public string StatusText
+    {
+        get
+        {
+            if (Agent.LastSeenUtc is not { } seen) return "Trusted · awaiting first sync";
+            var age = DateTimeOffset.UtcNow - seen;
+            return age <= TimeSpan.FromSeconds(90) ? "Connected" : "Offline";
         }
     }
 }

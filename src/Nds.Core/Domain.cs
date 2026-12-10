@@ -45,7 +45,8 @@ public sealed record ProbeSample(
     string? ErrorCode = null,
     string? ErrorMessage = null,
     bool IsSimulated = false,
-    string? TopologySegment = null)
+    string? TopologySegment = null,
+    DateTimeOffset? AgentReportedTimestampUtc = null)
 {
     public static ProbeSample Create(MonitorTarget target, string agentId, DateTimeOffset timestampUtc,
         bool succeeded, double? latencyMs = null, string? errorCode = null, string? errorMessage = null,
@@ -77,7 +78,45 @@ public sealed record AgentProfile(string Id, string Name, string ConnectionType 
     string? AccessPointId = null, string? TopologySegment = null, DateTimeOffset? LastSeenUtc = null);
 
 public sealed record AgentRecord(string Id, string Name, string? IdentityThumbprint,
-    DateTimeOffset? LastSeenUtc, double? ClockSkewMs, string Status = "unknown");
+    DateTimeOffset? LastSeenUtc, double? ClockSkewMs, string Status = "unknown",
+    string ConnectionType = "unknown", string? AccessPointId = null, string? TopologySegment = null);
+
+public sealed record AgentOutboxBatch(Guid BatchId, string AgentId, DateTimeOffset CreatedUtc,
+    IReadOnlyList<ProbeSample> Samples);
+
+public sealed record AgentSyncBatch(Guid BatchId, string AgentId, DateTimeOffset CreatedUtc,
+    DateTimeOffset SentAtUtc, double? ClockSkewMs, IReadOnlyList<ProbeSample> Samples)
+{
+    public AgentSyncBatch Validate()
+    {
+        if (BatchId == Guid.Empty || string.IsNullOrWhiteSpace(AgentId) || AgentId.Length > 128
+            || CreatedUtc == default || SentAtUtc == default || Samples is null || Samples.Count is < 1 or > 500)
+            throw new ArgumentException("The agent telemetry batch header or sample count is invalid.");
+        if (ClockSkewMs is { } skew && (!double.IsFinite(skew) || Math.Abs(skew) > 86_400_000))
+            throw new ArgumentOutOfRangeException(nameof(ClockSkewMs), "Clock skew must be finite and within 24 hours.");
+
+        // Leave room for the maximum supported skew adjustment before storing aligned timestamps.
+        var earliest = DateTimeOffset.MinValue.AddDays(1);
+        var latest = DateTimeOffset.MaxValue.AddDays(-1);
+        foreach (var sample in Samples)
+        {
+            if (sample is null || sample.Id == Guid.Empty
+                || !string.Equals(sample.AgentId, AgentId, StringComparison.Ordinal)
+                || string.IsNullOrWhiteSpace(sample.TargetId) || sample.TargetId.Length > 256
+                || string.IsNullOrWhiteSpace(sample.TargetName) || sample.TargetName.Length > 256
+                || !Enum.IsDefined(sample.Kind) || !Enum.IsDefined(sample.Role)
+                || sample.TimestampUtc < earliest || sample.TimestampUtc > latest
+                || sample.LatencyMs is { } latency && (!double.IsFinite(latency) || latency < 0 || latency > 86_400_000)
+                || sample.ErrorCode?.Length > 128 || sample.ErrorMessage?.Length > 2048
+                || sample.TopologySegment?.Length > 256)
+                throw new ArgumentException("The agent telemetry batch contains an invalid sample.", nameof(Samples));
+        }
+        return this;
+    }
+}
+
+public sealed record AgentSyncAcknowledgement(bool Accepted, bool Duplicate,
+    DateTimeOffset ControllerUtc, double? ClockSkewMs, string? Error = null);
 
 public sealed record DiagnosticRecord(Guid Id, Guid? IncidentId, string Kind, DateTimeOffset TimestampUtc,
     string Source, string PayloadJson);
@@ -124,6 +163,7 @@ public interface IEventStore
     Task SaveSampleAsync(ProbeSample sample, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<ProbeSample>> GetSamplesAsync(DateTimeOffset fromUtc, DateTimeOffset toUtc,
         CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<ProbeSample>> GetRecentSamplesAsync(int limit = 500, CancellationToken cancellationToken = default);
     Task SaveIncidentAsync(IncidentRecord incident, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<IncidentRecord>> GetIncidentsAsync(CancellationToken cancellationToken = default);
     Task SaveDiagnosticAsync(DiagnosticRecord diagnostic, CancellationToken cancellationToken = default);

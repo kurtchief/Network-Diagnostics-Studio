@@ -52,6 +52,34 @@ public partial class MainWindow : Window
 
     private void IncidentsClick(object sender, RoutedEventArgs e) => ContentTabs.SelectedIndex = 1;
 
+    private async void TrustAgentClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new TrustAgentDialog { Owner = this };
+        if (dialog.ShowDialog() != true) return;
+        try
+        {
+            await _viewModel.TrustAgentAsync(dialog.AgentId, dialog.AgentName, dialog.CertificateThumbprint,
+                dialog.ConnectionType, dialog.AccessPointId, dialog.TopologySegment);
+        }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show(this, ex.Message, "Agent was not trusted", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private async void RevokeAgentClick(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel.SelectedAgentRow is not { } selected)
+        {
+            System.Windows.MessageBox.Show(this, "Select an enrolled agent first.", "Agent management", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        if (System.Windows.MessageBox.Show(this,
+                $"Remove trust for {selected.Name}? Future telemetry from its certificate will be rejected. Existing samples remain stored.",
+                "Revoke agent trust", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        await _viewModel.RevokeSelectedAgentAsync();
+    }
+
     private async void LoadVendorDatasetClick(object sender, RoutedEventArgs e)
     {
         using var dialog = new Forms.OpenFileDialog

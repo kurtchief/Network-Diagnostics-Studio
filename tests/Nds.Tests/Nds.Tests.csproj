@@ -2,10 +2,12 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Nds.Core\Nds.Core.csproj" />
+    <ProjectReference Include="..\..\src\Nds.Agent\Nds.Agent.csproj" />
     <ProjectReference Include="..\..\src\Nds.Probes\Nds.Probes.csproj" />
     <ProjectReference Include="..\..\src\Nds.Storage\Nds.Storage.csproj" />
     <ProjectReference Include="..\..\src\Nds.Diagnostics\Nds.Diagnostics.csproj" />
     <ProjectReference Include="..\..\src\Nds.Integrations\Nds.Integrations.csproj" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 
   <PropertyGroup>

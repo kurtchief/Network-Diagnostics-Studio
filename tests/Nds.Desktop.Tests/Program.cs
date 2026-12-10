@@ -19,6 +19,19 @@ try
     await viewModel.InitializeAsync();
     Check(viewModel.TargetCount == 0, "A new dashboard should start without unconfigured network targets.");
     Check(!viewModel.StartCommand.CanExecute(null), "Monitoring must be disabled before a target is configured.");
+    await viewModel.TrustAgentAsync("desktop-agent", "Remote monitor", new string('A', 40));
+    Check(viewModel.Agents.Count == 1 && viewModel.Agents[0].StatusText.Contains("awaiting first sync", StringComparison.Ordinal),
+        "Trusted agent identities should appear with an accurate initial status.");
+    await ThrowsAsync<InvalidOperationException>(() => viewModel.TrustAgentAsync("duplicate-agent", "Duplicate", new string('A', 40)));
+    var remoteSample = ProbeSample.Create(new MonitorTarget("remote-gateway", "Remote gateway", ProbeKind.Icmp,
+        "192.0.2.1", TargetRole.Gateway), "desktop-agent", DateTimeOffset.UtcNow, true, 2.5);
+    await store.SaveSampleAsync(remoteSample);
+    await viewModel.RefreshRemoteDataAsync();
+    Check(viewModel.RecentSamples.Any(row => row.Sample.Id == remoteSample.Id),
+        "Controller telemetry from the shared database should appear after refresh.");
+    viewModel.SelectedAgentRow = viewModel.Agents[0];
+    await viewModel.RevokeSelectedAgentAsync();
+    Check(viewModel.Agents.Count == 0, "Revoking an agent should remove its local trust record.");
 
     var target = new MonitorTarget("desktop-test-dns", "Local resolver", ProbeKind.Dns, "localhost", TargetRole.DnsResolver);
     await viewModel.AddTargetAsync(target);

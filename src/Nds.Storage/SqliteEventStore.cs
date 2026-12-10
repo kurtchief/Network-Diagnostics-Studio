@@ -8,7 +8,7 @@ namespace Nds.Storage;
 /// <summary>SQLite event store with WAL, a schema version, bounded waits, idempotent inserts, and retention.</summary>
 public sealed class SqliteEventStore : IEventStore
 {
-    private const int SchemaVersion = 3;
+    private const int SchemaVersion = 5;
     private readonly string _connectionString;
     private readonly int _busyTimeoutMs;
     private readonly SemaphoreSlim _migrationLock = new(1, 1);
@@ -67,6 +67,22 @@ public sealed class SqliteEventStore : IEventStore
             {
                 await using var transaction = connection.BeginTransaction();
                 await ExecuteAsync(connection, SchemaV3, cancellationToken, transaction).ConfigureAwait(false);
+                await ExecuteAsync(connection, "PRAGMA user_version=3;", cancellationToken, transaction).ConfigureAwait(false);
+                await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                version = 3;
+            }
+            if (version == 3)
+            {
+                await using var transaction = connection.BeginTransaction();
+                await ExecuteAsync(connection, SchemaV4, cancellationToken, transaction).ConfigureAwait(false);
+                await ExecuteAsync(connection, "PRAGMA user_version=4;", cancellationToken, transaction).ConfigureAwait(false);
+                await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+                version = 4;
+            }
+            if (version == 4)
+            {
+                await using var transaction = connection.BeginTransaction();
+                await ExecuteAsync(connection, SchemaV5, cancellationToken, transaction).ConfigureAwait(false);
                 await ExecuteAsync(connection, $"PRAGMA user_version={SchemaVersion};", cancellationToken, transaction).ConfigureAwait(false);
                 await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -82,8 +98,8 @@ public sealed class SqliteEventStore : IEventStore
         command.CommandText = """
             INSERT OR IGNORE INTO telemetry_samples
             (id, agent_id, target_id, target_name, probe_kind, target_role, timestamp_utc, succeeded,
-             latency_ms, error_code, error_message, is_simulated, topology_segment)
-            VALUES ($id, $agent, $target, $name, $kind, $role, $time, $ok, $latency, $code, $message, $simulated, $segment);
+             latency_ms, error_code, error_message, is_simulated, topology_segment, reported_timestamp_utc)
+            VALUES ($id, $agent, $target, $name, $kind, $role, $time, $ok, $latency, $code, $message, $simulated, $segment, $reported);
             """;
         command.Parameters.AddWithValue("$id", sample.Id.ToString("D"));
         command.Parameters.AddWithValue("$agent", sample.AgentId);
@@ -98,6 +114,7 @@ public sealed class SqliteEventStore : IEventStore
         command.Parameters.AddWithValue("$message", (object?)sample.ErrorMessage ?? DBNull.Value);
         command.Parameters.AddWithValue("$simulated", sample.IsSimulated ? 1 : 0);
         command.Parameters.AddWithValue("$segment", (object?)sample.TopologySegment ?? DBNull.Value);
+        command.Parameters.AddWithValue("$reported", sample.AgentReportedTimestampUtc is { } reported ? Utc(reported) : DBNull.Value);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -107,7 +124,7 @@ public sealed class SqliteEventStore : IEventStore
         if (toUtc < fromUtc) throw new ArgumentException("End time must be after start time.", nameof(toUtc));
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT id, agent_id, target_id, target_name, probe_kind, target_role, timestamp_utc, succeeded, latency_ms, error_code, error_message, is_simulated, topology_segment FROM telemetry_samples WHERE timestamp_utc >= $from AND timestamp_utc <= $to ORDER BY timestamp_utc;";
+        command.CommandText = "SELECT id, agent_id, target_id, target_name, probe_kind, target_role, timestamp_utc, succeeded, latency_ms, error_code, error_message, is_simulated, topology_segment, reported_timestamp_utc FROM telemetry_samples WHERE timestamp_utc >= $from AND timestamp_utc <= $to ORDER BY timestamp_utc;";
         command.Parameters.AddWithValue("$from", Utc(fromUtc));
         command.Parameters.AddWithValue("$to", Utc(toUtc));
         var result = new List<ProbeSample>();
@@ -118,8 +135,29 @@ public sealed class SqliteEventStore : IEventStore
                 Enum.Parse<ProbeKind>(reader.GetString(4)), Enum.Parse<TargetRole>(reader.GetString(5)), ParseUtc(reader.GetString(6)),
                 reader.GetInt32(7) != 0, reader.IsDBNull(8) ? null : reader.GetDouble(8),
                 reader.IsDBNull(9) ? null : reader.GetString(9), reader.IsDBNull(10) ? null : reader.GetString(10),
-                reader.GetInt32(11) != 0, reader.IsDBNull(12) ? null : reader.GetString(12)));
+                reader.GetInt32(11) != 0, reader.IsDBNull(12) ? null : reader.GetString(12),
+                reader.IsDBNull(13) ? null : ParseUtc(reader.GetString(13))));
         }
+        return result;
+    }
+
+    public async Task<IReadOnlyList<ProbeSample>> GetRecentSamplesAsync(int limit = 500,
+        CancellationToken cancellationToken = default)
+    {
+        if (limit is < 1 or > 10_000) throw new ArgumentOutOfRangeException(nameof(limit));
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT id,agent_id,target_id,target_name,probe_kind,target_role,timestamp_utc,succeeded,latency_ms,error_code,error_message,is_simulated,topology_segment,reported_timestamp_utc FROM telemetry_samples ORDER BY timestamp_utc DESC LIMIT $limit;";
+        command.Parameters.AddWithValue("$limit", limit);
+        var result = new List<ProbeSample>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            result.Add(new ProbeSample(Guid.Parse(reader.GetString(0)), reader.GetString(1), reader.GetString(2), reader.GetString(3),
+                Enum.Parse<ProbeKind>(reader.GetString(4)), Enum.Parse<TargetRole>(reader.GetString(5)), ParseUtc(reader.GetString(6)),
+                reader.GetInt32(7) != 0, reader.IsDBNull(8) ? null : reader.GetDouble(8),
+                reader.IsDBNull(9) ? null : reader.GetString(9), reader.IsDBNull(10) ? null : reader.GetString(10),
+                reader.GetInt32(11) != 0, reader.IsDBNull(12) ? null : reader.GetString(12),
+                reader.IsDBNull(13) ? null : ParseUtc(reader.GetString(13))));
         return result;
     }
 
@@ -246,15 +284,173 @@ public sealed class SqliteEventStore : IEventStore
 
     public async Task SaveAgentAsync(AgentRecord agent, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(agent);
+        ArgumentException.ThrowIfNullOrWhiteSpace(agent.Id);
+        ArgumentException.ThrowIfNullOrWhiteSpace(agent.Name);
         await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
-        command.CommandText = "INSERT INTO agents(id,name,identity_thumbprint,last_seen_utc,clock_skew_ms,updated_utc) VALUES($id,$name,$thumb,$seen,$skew,$updated) ON CONFLICT(id) DO UPDATE SET name=excluded.name,identity_thumbprint=excluded.identity_thumbprint,last_seen_utc=excluded.last_seen_utc,clock_skew_ms=excluded.clock_skew_ms,updated_utc=excluded.updated_utc;";
+        command.CommandText = "INSERT INTO agents(id,name,identity_thumbprint,last_seen_utc,clock_skew_ms,status,connection_type,access_point_id,topology_segment,updated_utc) VALUES($id,$name,$thumb,$seen,$skew,$status,$connection,$ap,$segment,$updated) ON CONFLICT(id) DO UPDATE SET name=excluded.name,identity_thumbprint=excluded.identity_thumbprint,last_seen_utc=excluded.last_seen_utc,clock_skew_ms=excluded.clock_skew_ms,status=excluded.status,connection_type=excluded.connection_type,access_point_id=excluded.access_point_id,topology_segment=excluded.topology_segment,updated_utc=excluded.updated_utc;";
         command.Parameters.AddWithValue("$id", agent.Id);
         command.Parameters.AddWithValue("$name", agent.Name);
         command.Parameters.AddWithValue("$thumb", (object?)agent.IdentityThumbprint ?? DBNull.Value);
         command.Parameters.AddWithValue("$seen", agent.LastSeenUtc is { } seen ? Utc(seen) : DBNull.Value);
         command.Parameters.AddWithValue("$skew", (object?)agent.ClockSkewMs ?? DBNull.Value);
+        command.Parameters.AddWithValue("$status", agent.Status);
+        command.Parameters.AddWithValue("$connection", agent.ConnectionType);
+        command.Parameters.AddWithValue("$ap", (object?)agent.AccessPointId ?? DBNull.Value);
+        command.Parameters.AddWithValue("$segment", (object?)agent.TopologySegment ?? DBNull.Value);
         command.Parameters.AddWithValue("$updated", Utc(DateTimeOffset.UtcNow));
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<AgentRecord>> GetAgentsAsync(CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT id,name,identity_thumbprint,last_seen_utc,clock_skew_ms,status,connection_type,access_point_id,topology_segment FROM agents ORDER BY name COLLATE NOCASE;";
+        var records = new List<AgentRecord>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            records.Add(new AgentRecord(reader.GetString(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2),
+                reader.IsDBNull(3) ? null : ParseUtc(reader.GetString(3)), reader.IsDBNull(4) ? null : reader.GetDouble(4),
+                reader.GetString(5), reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetString(7),
+                reader.IsDBNull(8) ? null : reader.GetString(8)));
+        return records;
+    }
+
+    public async Task<bool> DeleteAgentAsync(string id, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM agents WHERE id=$id;";
+        command.Parameters.AddWithValue("$id", id);
+        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
+    }
+
+    /// <summary>Stores local telemetry and its upload batch in one transaction before network delivery.</summary>
+    public async Task<Guid> SaveAgentSamplesAndEnqueueAsync(IReadOnlyList<ProbeSample> samples,
+        int maximumPendingBatches = 100_000, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(samples);
+        if (samples.Count is < 1 or > 500) throw new ArgumentOutOfRangeException(nameof(samples));
+        if (maximumPendingBatches is < 1 or > 1_000_000) throw new ArgumentOutOfRangeException(nameof(maximumPendingBatches));
+        var agentId = samples[0].AgentId;
+        if (string.IsNullOrWhiteSpace(agentId) || samples.Any(sample => !string.Equals(sample.AgentId, agentId, StringComparison.Ordinal)))
+            throw new ArgumentException("An outbox batch must contain samples from one agent.", nameof(samples));
+        var createdUtc = DateTimeOffset.UtcNow;
+        var batchId = Guid.NewGuid();
+        var payload = JsonSerializer.Serialize(new AgentOutboxBatch(batchId, agentId, createdUtc, samples), _jsonOptions);
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction();
+        await using (var count = connection.CreateCommand())
+        {
+            count.Transaction = transaction;
+            count.CommandText = "SELECT COUNT(*) FROM agent_outbox;";
+            var pending = Convert.ToInt32(await count.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false), CultureInfo.InvariantCulture);
+            if (pending >= maximumPendingBatches) throw new InvalidOperationException("The durable agent outbox reached its configured batch limit; local monitoring samples remain stored.");
+        }
+        foreach (var sample in samples)
+            await InsertTelemetrySampleAsync(connection, transaction, sample, cancellationToken).ConfigureAwait(false);
+        await using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = "INSERT INTO agent_outbox(id,created_utc,payload_json,attempt_count) VALUES($id,$created,$payload,0);";
+            command.Parameters.AddWithValue("$id", batchId.ToString("D"));
+            command.Parameters.AddWithValue("$created", Utc(createdUtc));
+            command.Parameters.AddWithValue("$payload", payload);
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return batchId;
+    }
+
+    /// <summary>Accepts a unique remote batch, preserving reported timestamps and storing skew-aligned samples atomically.</summary>
+    public async Task<bool> AcceptAgentBatchAsync(AgentSyncBatch batch, DateTimeOffset receivedUtc,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(batch);
+        batch.Validate();
+        var skew = batch.ClockSkewMs;
+
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = connection.BeginTransaction();
+        int inserted;
+        await using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = "INSERT OR IGNORE INTO agent_received_batches(batch_id,agent_id,created_utc,received_utc,sample_count,clock_skew_ms,payload_json,analysis_processed) VALUES($batch,$agent,$created,$received,$count,$skew,$payload,0);";
+            command.Parameters.AddWithValue("$batch", batch.BatchId.ToString("D"));
+            command.Parameters.AddWithValue("$agent", batch.AgentId);
+            command.Parameters.AddWithValue("$created", Utc(batch.CreatedUtc));
+            command.Parameters.AddWithValue("$received", Utc(receivedUtc));
+            command.Parameters.AddWithValue("$count", batch.Samples.Count);
+            command.Parameters.AddWithValue("$skew", (object?)skew ?? DBNull.Value);
+            command.Parameters.AddWithValue("$payload", JsonSerializer.Serialize(batch, _jsonOptions));
+            inserted = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        if (inserted == 0)
+        {
+            await using var owner = connection.CreateCommand();
+            owner.Transaction = transaction;
+            owner.CommandText = "SELECT agent_id FROM agent_received_batches WHERE batch_id=$batch;";
+            owner.Parameters.AddWithValue("$batch", batch.BatchId.ToString("D"));
+            var originalAgent = await owner.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
+            if (!string.Equals(originalAgent, batch.AgentId, StringComparison.Ordinal))
+                throw new InvalidOperationException("A duplicate batch identifier was submitted by a different agent.");
+        }
+        else
+        {
+            var offset = skew is { } value ? TimeSpan.FromMilliseconds(value) : TimeSpan.Zero;
+            foreach (var reportedSample in batch.Samples)
+            {
+                var aligned = skew is null ? reportedSample : reportedSample with
+                {
+                    TimestampUtc = reportedSample.TimestampUtc - offset,
+                    AgentReportedTimestampUtc = reportedSample.TimestampUtc
+                };
+                await InsertTelemetrySampleAsync(connection, transaction, aligned, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        await using (var update = connection.CreateCommand())
+        {
+            update.Transaction = transaction;
+            update.CommandText = "UPDATE agents SET last_seen_utc=$seen,clock_skew_ms=$skew,status='connected',updated_utc=$updated WHERE id=$id;";
+            update.Parameters.AddWithValue("$seen", Utc(receivedUtc));
+            update.Parameters.AddWithValue("$skew", (object?)skew ?? DBNull.Value);
+            update.Parameters.AddWithValue("$updated", Utc(receivedUtc));
+            update.Parameters.AddWithValue("$id", batch.AgentId);
+            var updated = await update.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            if (updated != 1) throw new InvalidOperationException("The authenticated agent is not enrolled in the controller store.");
+        }
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return inserted == 0;
+    }
+
+    public async Task<IReadOnlyList<AgentSyncBatch>> GetUnprocessedAgentBatchesAsync(int limit = 100,
+        CancellationToken cancellationToken = default)
+    {
+        if (limit is < 1 or > 1000) throw new ArgumentOutOfRangeException(nameof(limit));
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT payload_json FROM agent_received_batches WHERE analysis_processed=0 ORDER BY received_utc LIMIT $limit;";
+        command.Parameters.AddWithValue("$limit", limit);
+        var batches = new List<AgentSyncBatch>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var batch = JsonSerializer.Deserialize<AgentSyncBatch>(reader.GetString(0), _jsonOptions);
+            if (batch is not null) batches.Add(batch);
+        }
+        return batches;
+    }
+
+    public async Task MarkAgentBatchAnalyzedAsync(Guid batchId, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE agent_received_batches SET analysis_processed=1 WHERE batch_id=$batch;";
+        command.Parameters.AddWithValue("$batch", batchId.ToString("D"));
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -336,6 +532,14 @@ public sealed class SqliteEventStore : IEventStore
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             rows.Add((Guid.Parse(reader.GetString(0)), ParseUtc(reader.GetString(1)), reader.GetString(2), reader.GetInt32(3)));
         return rows;
+    }
+
+    public async Task<int> GetAgentOutboxCountAsync(CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM agent_outbox;";
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false), CultureInfo.InvariantCulture);
     }
 
     public async Task MarkAgentBatchDeliveredAsync(Guid id, CancellationToken cancellationToken = default)
@@ -431,6 +635,29 @@ public sealed class SqliteEventStore : IEventStore
         catch { await connection.DisposeAsync().ConfigureAwait(false); throw; }
     }
 
+    private async Task InsertTelemetrySampleAsync(SqliteConnection connection, SqliteTransaction transaction,
+        ProbeSample sample, CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "INSERT OR IGNORE INTO telemetry_samples(id,agent_id,target_id,target_name,probe_kind,target_role,timestamp_utc,succeeded,latency_ms,error_code,error_message,is_simulated,topology_segment,reported_timestamp_utc) VALUES($id,$agent,$target,$name,$kind,$role,$time,$ok,$latency,$code,$message,$simulated,$segment,$reported);";
+        command.Parameters.AddWithValue("$id", sample.Id.ToString("D"));
+        command.Parameters.AddWithValue("$agent", sample.AgentId);
+        command.Parameters.AddWithValue("$target", sample.TargetId);
+        command.Parameters.AddWithValue("$name", sample.TargetName);
+        command.Parameters.AddWithValue("$kind", sample.Kind.ToString());
+        command.Parameters.AddWithValue("$role", sample.Role.ToString());
+        command.Parameters.AddWithValue("$time", Utc(sample.TimestampUtc));
+        command.Parameters.AddWithValue("$ok", sample.Succeeded ? 1 : 0);
+        command.Parameters.AddWithValue("$latency", (object?)sample.LatencyMs ?? DBNull.Value);
+        command.Parameters.AddWithValue("$code", (object?)sample.ErrorCode ?? DBNull.Value);
+        command.Parameters.AddWithValue("$message", (object?)sample.ErrorMessage ?? DBNull.Value);
+        command.Parameters.AddWithValue("$simulated", sample.IsSimulated ? 1 : 0);
+        command.Parameters.AddWithValue("$segment", (object?)sample.TopologySegment ?? DBNull.Value);
+        command.Parameters.AddWithValue("$reported", sample.AgentReportedTimestampUtc is { } reported ? Utc(reported) : DBNull.Value);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     private static async Task ExecuteAsync(SqliteConnection connection, string sql, CancellationToken cancellationToken,
         SqliteTransaction? transaction = null, (string Name, object Value)? parameter = null)
     {
@@ -485,5 +712,23 @@ public sealed class SqliteEventStore : IEventStore
 
     private const string SchemaV3 = """
         ALTER TABLE devices ADD COLUMN is_discovered INTEGER NOT NULL DEFAULT 0;
+        """;
+
+    private const string SchemaV4 = """
+        ALTER TABLE telemetry_samples ADD COLUMN reported_timestamp_utc TEXT NULL;
+        ALTER TABLE agents ADD COLUMN status TEXT NOT NULL DEFAULT 'trusted';
+        CREATE UNIQUE INDEX ux_agents_identity_thumbprint ON agents(identity_thumbprint) WHERE identity_thumbprint IS NOT NULL;
+        CREATE TABLE agent_received_batches (
+            batch_id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, created_utc TEXT NOT NULL,
+            received_utc TEXT NOT NULL, sample_count INTEGER NOT NULL, clock_skew_ms REAL NULL);
+        CREATE INDEX ix_received_batches_agent_time ON agent_received_batches(agent_id,received_utc);
+        """;
+
+    private const string SchemaV5 = """
+        ALTER TABLE agents ADD COLUMN connection_type TEXT NOT NULL DEFAULT 'unknown';
+        ALTER TABLE agents ADD COLUMN access_point_id TEXT NULL;
+        ALTER TABLE agents ADD COLUMN topology_segment TEXT NULL;
+        ALTER TABLE agent_received_batches ADD COLUMN payload_json TEXT NOT NULL DEFAULT '{}';
+        ALTER TABLE agent_received_batches ADD COLUMN analysis_processed INTEGER NOT NULL DEFAULT 0;
         """;
 }

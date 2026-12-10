@@ -425,6 +425,44 @@
                         </StackPanel>
                     </ScrollViewer>
                 </TabItem>
+                <TabItem Header="Agents">
+                    <Grid Margin="4,20,4,8">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <Border Style="{StaticResource CardBorder}" Padding="22" Margin="0,0,0,15">
+                            <DockPanel>
+                                <StackPanel>
+                                    <TextBlock Text="Distributed monitoring agents" FontSize="19" FontWeight="SemiBold"/>
+                                    <TextBlock Text="Trust certificate identities in this local database. Run the controller against the same database; agents connect only over HTTPS with a required client certificate." FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                                    <TextBlock Text="Private keys stay in Windows certificate stores. Last-seen status and clock offset update when telemetry is accepted." FontSize="11" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                                </StackPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Content="↻  Refresh shared data" Style="{StaticResource SecondaryButton}" Command="{Binding RefreshAgentsCommand}"/>
+                                    <Button Content="＋  Trust agent" Style="{StaticResource PrimaryButton}" Click="TrustAgentClick" Margin="8,0,0,0"/>
+                                    <Button Content="Revoke trust" Style="{StaticResource SecondaryButton}" Click="RevokeAgentClick" Margin="8,0,0,0"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+                        <Border Grid.Row="1" Style="{StaticResource CardBorder}" Padding="8">
+                            <DataGrid x:Name="AgentsGrid" ItemsSource="{Binding Agents}" SelectedItem="{Binding SelectedAgentRow, Mode=TwoWay}"
+                                      AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" CanUserResizeRows="False"
+                                      HeadersVisibility="Column" GridLinesVisibility="None" Background="Transparent"
+                                      Foreground="{DynamicResource TextBrush}" RowBackground="{DynamicResource SurfaceBrush}"
+                                      AlternatingRowBackground="{DynamicResource SurfaceAltBrush}" BorderThickness="0" ColumnHeaderStyle="{StaticResource GridHeader}">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="AGENT" Binding="{Binding Name}" Width="150"/>
+                                    <DataGridTextColumn Header="AGENT ID" Binding="{Binding Id}" Width="*"/>
+                                    <DataGridTextColumn Header="LINK" Binding="{Binding ConnectionType}" Width="80"/>
+                                    <DataGridTextColumn Header="TOPOLOGY SEGMENT" Binding="{Binding TopologySegmentText}" Width="150"/>
+                                    <DataGridTextColumn Header="STATUS" Binding="{Binding StatusText}" Width="190"/>
+                                    <DataGridTextColumn Header="LAST SEEN (UTC)" Binding="{Binding LastSeenText}" Width="175"/>
+                                    <DataGridTextColumn Header="CLOCK OFFSET" Binding="{Binding ClockSkewText}" Width="125"/>
+                                    <DataGridTextColumn Header="CLIENT CERTIFICATE THUMBPRINT" Binding="{Binding CertificateThumbprint}" Width="2*"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Border>
+                        <TextBlock Grid.Row="2" Text="Removing trust rejects future syncs; already accepted samples and incident history remain in the database." FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="4,12,4,0"/>
+                    </Grid>
+                </TabItem>
             </TabControl>
         </Grid>
     </Grid>
