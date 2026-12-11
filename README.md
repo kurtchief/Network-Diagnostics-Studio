@@ -36,4 +36,6 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DESKTOP.md](docs/DESKTOP
 
 ## Build outputs
 
-CI publishes unsigned Windows self-contained desktop and portable ZIP artifacts. Signing is intentionally left to an operator-owned certificate and protected release secret; unsigned builds are not represented as signed.
+CI publishes an unsigned self-contained Windows installer and portable ZIP, with a SHA-256 manifest and third-party notices. Tagging a commit with the version in `src/Nds.Desktop/Nds.Desktop.csproj` (for example, `v0.1.0`) runs the release workflow and creates a GitHub Release. See [release and installation instructions](docs/RELEASE.md) for verification, install, uninstall, update, and signing details. Signing is intentionally left to an operator-owned certificate; unsigned builds are never represented as signed.
+
+Dependency and license references are in [third-party notices](docs/THIRD-PARTY-NOTICES.md). The portable ZIP and installer both include a text notice.

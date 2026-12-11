@@ -14,3 +14,5 @@
 - Use argument lists rather than shell-concatenated process commands. Bound process duration and captured output.
 - Diagnostics and logs should avoid payload capture and redact credentials. Retention and database backup limits are configurable.
 - Release builds are unsigned unless the release workflow is configured with an organization-controlled signing process.
+- The desktop installer is per-user and does not elevate, install the optional agent service, configure auto-start, or change network settings. Verify package hashes against the release manifest before use. Uninstall removes application files and shortcuts but leaves the separate monitoring database/configuration in `%LOCALAPPDATA%\NetworkDiagnosticsStudio`.
+- Release packages include third-party notices. The build downloads NSIS 3.13 only into the ephemeral GitHub runner's temporary folder, checks its pinned SHA-256, and uses only its zlib compressor. Review direct and transitive package license metadata when dependency versions change; see [third-party notices](THIRD-PARTY-NOTICES.md).

@@ -23,12 +23,50 @@ jobs:
       - run: dotnet run --project tests/Nds.Desktop.Tests/Nds.Desktop.Tests.csproj --configuration Release --no-build
       - name: Publish desktop portable package
         run: dotnet publish src/Nds.Desktop/Nds.Desktop.csproj -c Release -r win-x64 --self-contained true -o artifacts/desktop
+      - name: Include third-party notices
+        shell: pwsh
+        run: Copy-Item packaging/THIRD-PARTY-NOTICES.txt artifacts/desktop/THIRD-PARTY-NOTICES.txt
       - name: Create portable ZIP
         run: Compress-Archive -Path artifacts/desktop/* -DestinationPath artifacts/NetworkDiagnosticsStudio-win-x64.zip
+      - name: Install pinned NSIS compiler
+        shell: pwsh
+        run: |
+          $nsisSetup = Join-Path $env:RUNNER_TEMP 'nsis-3.13-setup.exe'
+          Invoke-WebRequest -Uri 'https://sourceforge.net/projects/nsis/files/NSIS%203/3.13/nsis-3.13-setup.exe/download' -OutFile $nsisSetup
+          $actualHash = (Get-FileHash -LiteralPath $nsisSetup -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualHash -ne 'db9a1038bbc0e53fef24f423fd609979bd578e942f1be1198db186d1c42652a3') {
+            throw "NSIS setup checksum mismatch: $actualHash"
+          }
+          $nsisHome = Join-Path $env:RUNNER_TEMP 'nsis'
+          $process = Start-Process -FilePath $nsisSetup -ArgumentList @('/S', "/D=$nsisHome") -Wait -PassThru -WindowStyle Hidden
+          if ($process.ExitCode -ne 0) { throw "NSIS setup failed with exit code $($process.ExitCode)" }
+          "NSIS_COMPILER=$nsisHome\makensis.exe" >> $env:GITHUB_ENV
+      - name: Build per-user installer
+        shell: pwsh
+        run: ./packaging/build-installer.ps1 -NsisCompilerPath $env:NSIS_COMPILER
+      - name: Verify Windows packages
+        shell: pwsh
+        run: |
+          $packages = @(
+            'artifacts/NetworkDiagnosticsStudio-win-x64.zip',
+            'artifacts/NetworkDiagnosticsStudio-win-x64-Setup.exe'
+          )
+          $manifest = [System.Collections.Generic.List[string]]::new()
+          foreach ($path in $packages) {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing package: $path" }
+            $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            $manifest.Add("$hash *$([System.IO.Path]::GetFileName($path))")
+            Write-Output "$hash  $path"
+          }
+          [System.IO.File]::WriteAllLines('artifacts/SHA256SUMS.txt', $manifest, [System.Text.UTF8Encoding]::new($false))
       - uses: actions/upload-artifact@v4
         with:
           name: NetworkDiagnosticsStudio-win-x64
-          path: artifacts/NetworkDiagnosticsStudio-win-x64.zip
+          path: |
+            artifacts/NetworkDiagnosticsStudio-win-x64.zip
+            artifacts/NetworkDiagnosticsStudio-win-x64-Setup.exe
+            artifacts/SHA256SUMS.txt
+
 
   ubuntu-core:
     runs-on: ubuntu-latest

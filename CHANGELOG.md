@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added a user-scope NSIS installer alongside the self-contained portable ZIP, with a pinned/checksummed compiler download, package SHA-256 manifest, third-party notices, and version-checked tag release workflow. Packages remain unsigned and updates remain manual.
 - Added the Tools dialog with current Wi-Fi status analysis, private-subnet TCP checks, a one-stream capped iPerf3 client, and a Windows pktmon trace that requires existing elevation and confirms capture state before use. Advanced actions are manual and use bounded fixture seams; capture output is not imported or persisted by the app.
 - Added an HT-EM4 management-page availability check with local-address validation, unauthenticated GET only, disabled redirects/proxy, a 3-second default timeout, a bounded response, and opt-in five-minute checks while the dialog is open. Telemetry parsing and health inference remain manual because Hitron publishes no machine-readable schema.
 - Added an optional, local-only UniFi Network Integration API connection using documented GET endpoints, bounded pagination/throttling, explicit error mapping, and Windows Credential Manager storage. Device/client inventory snapshots are opt-in. General event feeds remain unsupported because no suitable documented read endpoint was verified.
