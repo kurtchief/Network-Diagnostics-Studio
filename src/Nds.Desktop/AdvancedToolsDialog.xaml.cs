@@ -19,6 +19,7 @@ public partial class AdvancedToolsDialog : Window
     private readonly AuthorizedPortScanner _portScanner;
     private readonly Iperf3Client _iperf;
     private readonly PktmonPacketCaptureService _packetCapture;
+    private CancellationTokenSource? _portScanCancellation;
     private CancellationTokenSource? _iperfCancellation;
     private CancellationTokenSource? _captureCancellation;
 
@@ -94,22 +95,37 @@ public partial class AdvancedToolsDialog : Window
             return;
 
         ScanPortsButton.IsEnabled = false;
+        CancelPortScanButton.IsEnabled = true;
+        _portScanCancellation = new CancellationTokenSource();
         PortOutput.Text = $"Checking {targets.Length * ports.Length} bounded TCP connection(s)…";
         try
         {
-            var result = await _portScanner.ScanAsync(new PortScanRequest(interfaceId, targets, ports, UserAuthorized: true));
+            var result = await _portScanner.ScanAsync(new PortScanRequest(interfaceId, targets, ports, UserAuthorized: true),
+                _portScanCancellation.Token);
             var open = result.OpenPorts;
             string[] lines = open.Count == 0
                 ? ["No open TCP ports responded to these checks."]
                 : open.Select(item => $"{item.Address}:{item.Port} open ({item.ElapsedMs:F0} ms)").ToArray();
             PortOutput.Text = $"Source: local TCP connect checks on {interfaceId}\nCollected: {result.CollectedAtUtc:O}\nAttempts: {result.Observations.Count}\n{string.Join("\n", lines)}";
         }
+        catch (OperationCanceledException)
+        {
+            PortOutput.Text = $"Local port checks were cancelled.\nSource: local TCP connect checks\nCollected: {DateTimeOffset.UtcNow:O}";
+        }
         catch (Exception ex)
         {
             PortOutput.Text = $"Local port checks did not complete.\nSource: local TCP connect checks\nCollected: {DateTimeOffset.UtcNow:O}\n{ex.Message}";
         }
-        finally { ScanPortsButton.IsEnabled = true; }
+        finally
+        {
+            _portScanCancellation.Dispose();
+            _portScanCancellation = null;
+            CancelPortScanButton.IsEnabled = false;
+            ScanPortsButton.IsEnabled = true;
+        }
     }
+
+    private void CancelPortScanClick(object sender, RoutedEventArgs e) => _portScanCancellation?.Cancel();
 
     private async void RunIperfClick(object sender, RoutedEventArgs e)
     {
@@ -235,8 +251,9 @@ public partial class AdvancedToolsDialog : Window
 
     private void DialogClosing(object? sender, CancelEventArgs e)
     {
-        if (_iperfCancellation is null && _captureCancellation is null) return;
+        if (_portScanCancellation is null && _iperfCancellation is null && _captureCancellation is null) return;
         e.Cancel = true;
+        _portScanCancellation?.Cancel();
         _iperfCancellation?.Cancel();
         _captureCancellation?.Cancel();
     }

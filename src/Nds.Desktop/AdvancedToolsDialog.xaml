@@ -73,15 +73,16 @@
                     <Border Style="{StaticResource ToolCard}">
                         <StackPanel>
                             <TextBlock Text="Local TCP port checks" Style="{StaticResource CardHeading}"/>
-                            <TextBlock Text="Checks only literal IPv4 addresses within the selected, currently connected private subnet. Limit: 64 addresses × 32 ports, 8 connections at once." Foreground="{DynamicResource MutedBrush}"/>
+                            <TextBlock Text="Checks only literal IPv4 addresses within the selected, currently connected private subnet. Limit: 64 addresses, 32 ports, 256 total checks, 8 connections at once." Foreground="{DynamicResource MutedBrush}"/>
                             <TextBlock Text="Local interface" Style="{StaticResource FieldLabel}" Margin="0,12,0,0"/>
                             <ComboBox x:Name="InterfacePicker" DisplayMemberPath="Name" SelectedValuePath="Id" AutomationProperties.Name="Local interface for authorized checks"/>
                             <TextBlock Text="Target addresses (comma separated)" Style="{StaticResource FieldLabel}"/>
-                            <TextBox x:Name="PortTargets" Text="192.168.1.25" AutomationProperties.Name="Private local target addresses"/>
+                            <TextBox x:Name="PortTargets" ToolTip="Enter one or more literal IPv4 addresses from the selected interface's private subnet." AutomationProperties.Name="Private local target addresses"/>
                             <TextBlock Text="TCP ports (comma separated)" Style="{StaticResource FieldLabel}"/>
-                            <TextBox x:Name="PortNumbers" Text="22,80,443,3389" AutomationProperties.Name="TCP ports to check"/>
+                            <TextBox x:Name="PortNumbers" ToolTip="Enter specific TCP ports from 1 through 65535." AutomationProperties.Name="TCP ports to check"/>
                             <CheckBox x:Name="PortAuthorization" Content="I am authorized to check these devices and ports." IsChecked="False"/>
                             <Button x:Name="ScanPortsButton" Content="Check selected local ports" Click="ScanPortsClick"/>
+                            <Button x:Name="CancelPortScanButton" Content="Cancel port checks" Click="CancelPortScanClick" IsEnabled="False"/>
                             <TextBox x:Name="PortOutput" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True" MinHeight="78" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Port check results"/>
                         </StackPanel>
                     </Border>

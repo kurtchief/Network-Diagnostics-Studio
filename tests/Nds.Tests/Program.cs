@@ -775,6 +775,9 @@ static async Task AdvancedNetworkToolFixtures()
         new PortScanRequest("lan-fixture", ["192.168.42.2"], [443], true)));
     Throws<ArgumentOutOfRangeException>(() => new PortScanRequest("lan-fixture", ["192.168.42.20"],
         Enumerable.Range(1, 33).ToArray(), true).Validate());
+    Throws<ArgumentOutOfRangeException>(() => new PortScanRequest("lan-fixture",
+        Enumerable.Range(20, 9).Select(value => $"192.168.42.{value}").ToArray(),
+        Enumerable.Range(1, 32).ToArray(), true).Validate());
     Throws<ArgumentOutOfRangeException>(() => new PortScanRequest("lan-fixture", ["192.168.42.20"], [443], true,
         MaximumConcurrency: 9).Validate());
     using (var cancelled = new CancellationTokenSource())

@@ -26,6 +26,8 @@ public sealed record PortScanRequest(string InterfaceId, IReadOnlyList<string> T
             throw new ArgumentException("Target addresses must be unique.", nameof(TargetAddresses));
         if (Ports.Any(port => port is < 1 or > 65535) || Ports.Distinct().Count() != Ports.Count)
             throw new ArgumentException("Ports must be unique values from 1 through 65535.", nameof(Ports));
+        if (TargetAddresses.Count * Ports.Count > 256)
+            throw new ArgumentOutOfRangeException(nameof(TargetAddresses), "One port-check run is limited to 256 TCP connection attempts.");
         if (MaximumConcurrency is < 1 or > 8)
             throw new ArgumentOutOfRangeException(nameof(MaximumConcurrency), "Port testing concurrency is limited to eight connections.");
         var timeout = Timeout ?? TimeSpan.FromMilliseconds(700);
