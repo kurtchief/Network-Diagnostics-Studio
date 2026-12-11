@@ -1,7 +1,3 @@
-Warning: truncated output (original token count: 17981)
-Total output lines: 1182
-
-Attempting to perform the InitializeDefaultDrives operation on the 'FileSystem' provider failed.
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
@@ -457,7 +453,243 @@ static async Task DistributedAgentSync()
     WebApplication? application = null;
     try
     {
-        // The controller is offline. Upload failures back off while each age…3981 tokens truncated…uid():N}.csv");
+        // The controller is offline. Upload failures back off while each agent keeps its SQLite outbox.
+        Equal(0, await pumpA.FlushPendingAsync());
+        Equal(0, await pumpB.FlushPendingAsync());
+        Equal(1, await agentAStore.GetAgentOutboxCountAsync());
+        await Task.Delay(TimeSpan.FromSeconds(2.2));
+        var restartedAgentAStore = new SqliteEventStore(agentAStore.DatabasePath);
+        var restartedAgentBStore = new SqliteEventStore(agentBStore.DatabasePath);
+        await restartedAgentAStore.InitializeAsync();
+        await restartedAgentBStore.InitializeAsync();
+        Equal(1, (await restartedAgentAStore.GetPendingAgentBatchesAsync()).Count);
+        Equal(1, (await restartedAgentBStore.GetPendingAgentBatchesAsync()).Count);
+        var originalOutboxA = (await restartedAgentAStore.GetPendingAgentBatchesAsync()).Single();
+        var originalBatchA = JsonSerializer.Deserialize<AgentOutboxBatch>(originalOutboxA.PayloadJson,
+            new JsonSerializerOptions(JsonSerializerDefaults.Web)) ?? throw new InvalidOperationException("Agent outbox batch did not deserialize.");
+
+        // Controller becomes available. Both certificates authenticate independently and replay exactly once.
+        var clientCertificateSeen = false;
+        application = await AgentControllerServer.StartForTestsAsync(
+            new AgentControllerHostOptions(IPAddress.Loopback, offlinePort, serverCertificate), controllerStore,
+            (certificate, _, _) =>
+            {
+                clientCertificateSeen = certificate is not null;
+                return certificate is not null
+                    && (certificate.Thumbprint == certificateA.Thumbprint || certificate.Thumbprint == certificateB.Thumbprint);
+            });
+        var restartedPumpA = new AgentOutboxPump(restartedAgentAStore, transportA, "agent-a", NullLogger<AgentOutboxPump>.Instance);
+        var restartedPumpB = new AgentOutboxPump(restartedAgentBStore, transportB, "agent-b", NullLogger<AgentOutboxPump>.Instance);
+        await restartedPumpA.InitializeClockSkewAsync();
+        await restartedPumpB.InitializeClockSkewAsync();
+        AgentSyncAcknowledgement directAck;
+        try
+        {
+            directAck = await transportA.SendAsync(new AgentSyncBatch(originalBatchA.BatchId, "agent-a",
+                originalBatchA.CreatedUtc, DateTimeOffset.UtcNow, null, originalBatchA.Samples));
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new InvalidOperationException($"TLS replay failed; client saw the controller certificate: {serverCertificateSeen}; controller received a client certificate: {clientCertificateSeen}.", ex);
+        }
+        True(directAck.Accepted, "The mutually authenticated TLS controller did not accept an enrolled agent batch.");
+        Equal(1, await restartedPumpA.FlushPendingAsync());
+        Equal(1, await restartedPumpB.FlushPendingAsync());
+        Equal(0, (await restartedAgentAStore.GetPendingAgentBatchesAsync()).Count);
+        Equal(0, (await restartedAgentBStore.GetPendingAgentBatchesAsync()).Count);
+        var initialSamples = await controllerStore.GetSamplesAsync(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        Equal(4, initialSamples.Count);
+        True(initialSamples.Any(sample => sample.Id == sampleA.Id && sample.AgentId == "agent-a"), "Agent A telemetry was not replayed.");
+        True(initialSamples.Any(sample => sample.Id == sampleB.Id && sample.AgentId == "agent-b"), "Agent B telemetry was not replayed.");
+        var synchronizedAgents = await controllerStore.GetAgentsAsync();
+        Equal(2, synchronizedAgents.Count(agent => agent.LastSeenUtc is not null && agent.Status == "connected"));
+        var correlated = (await controllerStore.GetIncidentsAsync()).Single();
+        Equal(IncidentSegment.MocaBackhaulOrAccessPoint, correlated.Analysis.Segment);
+
+        // Replaying an acknowledged batch is idempotent; a certificate cannot claim a different enrolled ID.
+        var duplicateAck = await transportA.SendAsync(new AgentSyncBatch(originalBatchA.BatchId, "agent-a",
+            originalBatchA.CreatedUtc, DateTimeOffset.UtcNow, null, originalBatchA.Samples));
+        True(duplicateAck.Accepted && duplicateAck.Duplicate, "The controller did not acknowledge a duplicate batch idempotently.");
+        Equal(4, (await controllerStore.GetSamplesAsync(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1))).Count);
+        var spoofed = new AgentSyncBatch(Guid.NewGuid(), "agent-b", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, null,
+            [sampleB with { Id = Guid.NewGuid() }]);
+        HttpRequestException? spoofError = null;
+        try { await transportA.SendAsync(spoofed); }
+        catch (HttpRequestException ex) { spoofError = ex; }
+        Equal(HttpStatusCode.Forbidden, spoofError?.StatusCode);
+
+        var futureReportedAt = DateTimeOffset.UtcNow.AddMinutes(2);
+        var skewedSample = sampleA with { Id = Guid.NewGuid(), TimestampUtc = futureReportedAt };
+        var skewedBatch = new AgentSyncBatch(Guid.NewGuid(), "agent-a", futureReportedAt, futureReportedAt,
+            120_000, [skewedSample]);
+        var skewAck = await transportA.SendAsync(skewedBatch);
+        True(skewAck.Accepted, "A valid skew-aligned sample batch was rejected.");
+        var aligned = (await controllerStore.GetSamplesAsync(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddMinutes(1)))
+            .Single(sample => sample.Id == skewedSample.Id);
+        Equal(futureReportedAt, aligned.AgentReportedTimestampUtc);
+        True(Math.Abs((aligned.TimestampUtc - DateTimeOffset.UtcNow).TotalSeconds) < 10,
+            "Controller did not align agent telemetry using its reported clock skew.");
+        True(Math.Abs(double.Parse(await restartedAgentAStore.GetConfigurationAsync("agent.clock-skew-ms.v1.agent-a") ?? "0",
+            System.Globalization.CultureInfo.InvariantCulture)) < 5000,
+            "Agent did not persist the round-trip clock offset estimate for restart recovery.");
+    }
+    finally
+    {
+        if (application is not null)
+        {
+            await application.StopAsync();
+            await application.DisposeAsync();
+        }
+        SqliteConnection.ClearAllPools();
+        if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+    }
+
+    static HttpClient CreateAgentHttpClient(X509Certificate2 clientCertificate, X509Certificate2 serverCertificate,
+        Action<bool> onServerCertificateSeen)
+    {
+        var handler = new HttpClientHandler
+        {
+            ClientCertificateOptions = ClientCertificateOption.Manual,
+            UseProxy = false,
+            CheckCertificateRevocationList = false,
+            ServerCertificateCustomValidationCallback = (_, certificate, _, _) =>
+            {
+                onServerCertificateSeen(certificate is not null);
+                return certificate?.Thumbprint == serverCertificate.Thumbprint;
+            }
+        };
+        handler.ClientCertificates.Add(clientCertificate);
+        return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(5) };
+    }
+
+    static int ReserveLoopbackPort()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+}
+
+static async Task AgentMonitoringOutbox()
+{
+    var folder = Path.Combine(Path.GetTempPath(), "nds-agent-worker", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(folder);
+    var store = new SqliteEventStore(Path.Combine(folder, "agent.db"));
+    await store.InitializeAsync();
+    var target = new MonitorTarget("worker-target", "Worker target", ProbeKind.Icmp, "127.0.0.1", TargetRole.Gateway);
+    var options = new AgentRuntimeOptions("worker-agent", "Worker fixture", new Uri("https://127.0.0.1:8443/"),
+        store.DatabasePath, new string('A', 40), System.Security.Cryptography.X509Certificates.StoreLocation.CurrentUser,
+        [target], new ProbeOptions(TimeSpan.FromMilliseconds(20), TimeSpan.FromSeconds(1), MaxConcurrency: 1), 10);
+    var worker = new AgentMonitoringWorker(options, new ProbeScheduler([new RecordingIcmpProbe(_ => true)]),
+        store, NullLogger<AgentMonitoringWorker>.Instance);
+    try
+    {
+        await worker.StartAsync(CancellationToken.None);
+        await Task.Delay(250);
+        await worker.StopAsync(CancellationToken.None);
+        var samples = await store.GetRecentSamplesAsync(100);
+        True(samples.Count > 0 && samples.All(sample => sample.AgentId == options.AgentId),
+            "Agent monitor did not save samples to its local database before shutdown.");
+        Equal(1, await store.GetAgentOutboxCountAsync());
+        var queued = (await store.GetPendingAgentBatchesAsync()).Single();
+        var batch = JsonSerializer.Deserialize<AgentOutboxBatch>(queued.PayloadJson,
+            new JsonSerializerOptions(JsonSerializerDefaults.Web)) ?? throw new InvalidOperationException("Worker outbox did not deserialize.");
+        Equal(samples.Count, batch.Samples.Count);
+    }
+    finally
+    {
+        SqliteConnection.ClearAllPools();
+        if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+    }
+}
+
+static async Task DeviceSchemaMigration()
+{
+    var folder = Path.Combine(Path.GetTempPath(), "nds-device-migration", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(folder);
+    var database = Path.Combine(folder, "legacy.db");
+    await using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = database }.ToString()))
+    {
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            CREATE TABLE telemetry_samples (id TEXT PRIMARY KEY,agent_id TEXT NOT NULL,target_id TEXT NOT NULL,target_name TEXT NOT NULL,probe_kind TEXT NOT NULL,target_role TEXT NOT NULL,timestamp_utc TEXT NOT NULL,succeeded INTEGER NOT NULL,latency_ms REAL NULL,error_code TEXT NULL,error_message TEXT NULL,is_simulated INTEGER NOT NULL DEFAULT 0,topology_segment TEXT NULL);
+            CREATE TABLE devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, parent_id TEXT NULL, topology_segment TEXT NULL, is_manual INTEGER NOT NULL, updated_utc TEXT NOT NULL);
+            INSERT INTO devices VALUES ('legacy-device','Legacy AP','access-point',NULL,'MoCA',0,'2026-01-01T00:00:00Z');
+            CREATE TABLE agents (id TEXT PRIMARY KEY,name TEXT NOT NULL,identity_thumbprint TEXT NULL,last_seen_utc TEXT NULL,clock_skew_ms REAL NULL,updated_utc TEXT NOT NULL);
+            CREATE TABLE agent_outbox (id TEXT PRIMARY KEY,created_utc TEXT NOT NULL,payload_json TEXT NOT NULL,attempt_count INTEGER NOT NULL DEFAULT 0,next_attempt_utc TEXT NULL,last_error_code TEXT NULL);
+            PRAGMA user_version=1;
+            """;
+        await command.ExecuteNonQueryAsync();
+    }
+    var store = new SqliteEventStore(database);
+    await store.InitializeAsync();
+    var preserved = (await store.GetDevicesAsync()).Single();
+    Equal("Legacy AP", preserved.Name);
+    Equal("MoCA", preserved.TopologySegment);
+    Equal("Imported / unknown", preserved.SourceLabel);
+    await store.SaveDeviceAsync(new DeviceProfile("ap", "AP", "access-point", IpAddress: "192.168.1.5", MacAddress: "00-11-22-33-44-55"));
+    var migrated = (await store.GetDevicesAsync()).Single(device => device.Id == "ap");
+    Equal("00:11:22:33:44:55", migrated.MacAddress);
+    Equal("192.168.1.5", migrated.IpAddress);
+    await store.SaveDeviceAsync(new DeviceProfile("scan", "Found device", "network-device", IpAddress: "192.168.1.6", IsDiscovered: true));
+    Equal("Local discovery", (await store.GetDevicesAsync()).Single(device => device.Id == "scan").SourceLabel);
+    await store.SaveDeviceAsync(new DeviceProfile("client", "Client", "workstation", ParentId: "ap"));
+    await ThrowsAsync<InvalidOperationException>(() => store.DeleteDeviceAsync("ap"));
+    True(await store.DeleteDeviceAsync("client"), "Existing device was not deleted.");
+    True(await store.DeleteDeviceAsync("ap"), "Parent device was not deleted after its child was removed.");
+    SqliteConnection.ClearAllPools();
+    Directory.Delete(folder, recursive: true);
+}
+
+static async Task NetworkInventoryFixtures()
+{
+    var windowsRoutes = "IPv4 Route Table\r\nNetwork Destination        Netmask          Gateway       Interface  Metric\r\n0.0.0.0                    0.0.0.0       192.168.4.1   192.168.4.20    25\r\n192.168.4.0                255.255.255.0 On-link       192.168.4.20   281";
+    var routes = SystemNetworkInventorySource.ParseWindowsRoutes(windowsRoutes);
+    Equal(2, routes.Count);
+    Equal("0.0.0.0/0", routes[0].DestinationPrefix);
+    Equal("192.168.4.1", routes[0].NextHop);
+    Equal("192.168.4.0/24", routes[1].DestinationPrefix);
+    Equal("0.0.0.0", routes[1].NextHop);
+    var neighbors = SystemNetworkInventorySource.ParseWindowsNeighbors("Interface: 192.168.4.20 --- 0x7\r\n  Internet Address      Physical Address      Type\r\n  192.168.4.1           aa-bb-cc-dd-ee-ff     dynamic");
+    Equal(1, neighbors.Count);
+    Equal("AA:BB:CC:DD:EE:FF", neighbors[0].MacAddress);
+    var linuxRoutes = SystemNetworkInventorySource.ParseIpRoutes("default via 10.0.0.1 dev eth0 metric 100\n10.0.0.0/24 dev eth0 proto kernel");
+    Equal(2, linuxRoutes.Count);
+    Equal("eth0", linuxRoutes[0].InterfaceId);
+    var inventory = new NetworkInventoryService(new FixtureInventory(
+        routeWarning: "Routes unavailable", neighborWarning: "Neighbor cache unavailable"));
+    var snapshot = await inventory.CaptureAsync();
+    Equal(1, snapshot.Adapters.Count);
+    Equal(2, snapshot.Warnings.Count);
+}
+
+static async Task BoundedSubnetDiscovery()
+{
+    var inventory = new FixtureInventory();
+    var probe = new RecordingIcmpProbe(address => address.EndsWith(".1", StringComparison.Ordinal));
+    var resolver = new FixtureReverseDnsResolver("gateway.local");
+    var scanner = new SubnetDiscoveryService(inventory, probe, resolver);
+    var discovered = await scanner.ScanAsync(new SubnetScanRequest("lan-fixture", "192.168.42.0/30", UserAuthorized: true,
+        MaximumHosts: 8, MaximumConcurrency: 1, Timeout: TimeSpan.FromMilliseconds(300)));
+    Equal(2, discovered.Count);
+    Equal(2, probe.RequestCount);
+    Equal(1, probe.MaxConcurrent);
+    True(discovered.Single(host => host.Responded).HostName == "gateway.local", "Reverse DNS fixture was not attached to the responding host.");
+    Equal("AA:BB:CC:DD:EE:FF", discovered.Single(host => host.Responded).MacAddress);
+    await ThrowsAsync<InvalidOperationException>(() => scanner.ScanAsync(new SubnetScanRequest("lan-fixture", "192.168.42.0/30", UserAuthorized: false)));
+    await ThrowsAsync<InvalidOperationException>(() => scanner.ScanAsync(new SubnetScanRequest("lan-fixture", "8.8.8.0/30", UserAuthorized: true)));
+    await ThrowsAsync<ArgumentOutOfRangeException>(() => scanner.ScanAsync(new SubnetScanRequest("lan-fixture", "192.168.42.0/23", UserAuthorized: true)));
+    Throws<ArgumentOutOfRangeException>(() => new SubnetScanRequest("lan-fixture", "192.168.42.0/24", true, MaximumConcurrency: 33).Validate());
+    using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(20));
+    var cancellableScanner = new SubnetDiscoveryService(inventory, new SlowDiscoveryProbe(), resolver);
+    await ThrowsAsync<OperationCanceledException>(() => cancellableScanner.ScanAsync(
+        new SubnetScanRequest("lan-fixture", "192.168.42.0/30", UserAuthorized: true), cancellation.Token));
+}
+
+static async Task VendorAndTopologyValidation()
+{
+    var path = Path.Combine(Path.GetTempPath(), $"nds-vendors-{Guid.NewGuid():N}.csv");
     await File.WriteAllTextAsync(path, "OUI,Vendor\nAA-BB-CC,Example Networks\n");
     var vendors = await OuiVendorDatabase.LoadCsvAsync(path);
     Equal(1, vendors.Count);
@@ -946,4 +1178,3 @@ sealed class TestCertificateLease(X509Certificate2 certificate, Action? cleanup)
         cleanup?.Invoke();
     }
 }
-
