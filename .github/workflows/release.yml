@@ -33,19 +33,21 @@ jobs:
       - name: Create portable ZIP
         shell: pwsh
         run: Compress-Archive -Path artifacts/desktop/* -DestinationPath artifacts/NetworkDiagnosticsStudio-win-x64.zip
-      - name: Install pinned NSIS compiler
+      - name: Extract pinned NSIS compiler
         shell: pwsh
         run: |
-          $nsisSetup = Join-Path $env:RUNNER_TEMP 'nsis-3.13-setup.exe'
-          Invoke-WebRequest -Uri 'https://sourceforge.net/projects/nsis/files/NSIS%203/3.13/nsis-3.13-setup.exe/download' -OutFile $nsisSetup
-          $actualHash = (Get-FileHash -LiteralPath $nsisSetup -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actualHash -ne 'db9a1038bbc0e53fef24f423fd609979bd578e942f1be1198db186d1c42652a3') {
-            throw "NSIS setup checksum mismatch: $actualHash"
+          $nsisArchive = Join-Path $env:RUNNER_TEMP 'nsis-3.13.zip'
+          Invoke-WebRequest -Uri 'https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/nsis-3.13.zip' -OutFile $nsisArchive
+          $actualHash = (Get-FileHash -LiteralPath $nsisArchive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualHash -ne 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8') {
+            throw "NSIS archive checksum mismatch: $actualHash"
           }
-          $nsisHome = Join-Path $env:RUNNER_TEMP 'nsis'
-          $process = Start-Process -FilePath $nsisSetup -ArgumentList @('/S', "/D=$nsisHome") -Wait -PassThru -WindowStyle Hidden
-          if ($process.ExitCode -ne 0) { throw "NSIS setup failed with exit code $($process.ExitCode)" }
-          "NSIS_COMPILER=$nsisHome\makensis.exe" >> $env:GITHUB_ENV
+          Expand-Archive -LiteralPath $nsisArchive -DestinationPath $env:RUNNER_TEMP
+          $nsisHome = Join-Path $env:RUNNER_TEMP 'nsis-3.13'
+          $compiler = Join-Path $nsisHome 'Bin/makensis.exe'
+          if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) { throw "NSIS compiler not found: $compiler" }
+          "NSIS_COMPILER=$compiler" >> $env:GITHUB_ENV
+          "NSISDIR=$nsisHome" >> $env:GITHUB_ENV
       - name: Build per-user installer
         shell: pwsh
         run: ./packaging/build-installer.ps1 -NsisCompilerPath $env:NSIS_COMPILER
