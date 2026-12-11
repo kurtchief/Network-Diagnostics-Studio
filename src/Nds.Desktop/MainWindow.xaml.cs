@@ -62,6 +62,12 @@ public partial class MainWindow : Window
         dialog.ShowDialog();
     }
 
+    private void HitronSettingsClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new HitronSettingsDialog(_store) { Owner = this };
+        dialog.ShowDialog();
+    }
+
     private async void TrustAgentClick(object sender, RoutedEventArgs e)
     {
         var dialog = new TrustAgentDialog { Owner = this };
