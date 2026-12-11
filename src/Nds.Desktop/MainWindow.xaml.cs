@@ -18,17 +18,29 @@ public partial class MainWindow : Window
     private readonly TopologyViewModel _topologyViewModel;
     private readonly SqliteEventStore _store;
     private readonly IUniFiCredentialStore _uniFiCredentialStore;
+    private readonly INetworkInventorySource _networkInventory;
+    private readonly IWifiSnapshotProvider _wifiSnapshot;
+    private readonly AuthorizedPortScanner _portScanner;
+    private readonly Iperf3Client _iperf3;
+    private readonly PktmonPacketCaptureService _packetCapture;
     private readonly Forms.NotifyIcon _trayIcon;
     private bool _isClosing;
 
     public MainWindow(DashboardViewModel viewModel, TopologyViewModel topologyViewModel, SqliteEventStore store,
-        IUniFiCredentialStore uniFiCredentialStore)
+        IUniFiCredentialStore uniFiCredentialStore, INetworkInventorySource networkInventory,
+        IWifiSnapshotProvider wifiSnapshot, AuthorizedPortScanner portScanner, Iperf3Client iperf3,
+        PktmonPacketCaptureService packetCapture)
     {
         InitializeComponent();
         _viewModel = viewModel;
         _topologyViewModel = topologyViewModel;
         _store = store;
         _uniFiCredentialStore = uniFiCredentialStore;
+        _networkInventory = networkInventory;
+        _wifiSnapshot = wifiSnapshot;
+        _portScanner = portScanner;
+        _iperf3 = iperf3;
+        _packetCapture = packetCapture;
         DataContext = viewModel;
         TopologyTab.DataContext = topologyViewModel;
         _trayIcon = CreateTrayIcon();
@@ -65,6 +77,15 @@ public partial class MainWindow : Window
     private void HitronSettingsClick(object sender, RoutedEventArgs e)
     {
         var dialog = new HitronSettingsDialog(_store) { Owner = this };
+        dialog.ShowDialog();
+    }
+
+    private void AdvancedToolsClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new AdvancedToolsDialog(_networkInventory, _wifiSnapshot, _portScanner, _iperf3, _packetCapture)
+        {
+            Owner = this
+        };
         dialog.ShowDialog();
     }
 
@@ -264,4 +285,3 @@ public partial class MainWindow : Window
         Activate();
     }
 }
-

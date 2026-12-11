@@ -87,6 +87,7 @@
                     <TextBlock Text="{Binding StatusText}" FontSize="12" Foreground="{DynamicResource MutedBrush}" Margin="0,3,0,0"/>
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="Tools" Style="{StaticResource SecondaryButton}" Click="AdvancedToolsClick" Margin="0,0,9,0"/>
                     <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="20" Padding="12,7" Margin="0,0,12,0">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="{Binding StatusBadge}" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}"/>
@@ -469,4 +470,3 @@
         </Grid>
     </Grid>
 </Window>
-

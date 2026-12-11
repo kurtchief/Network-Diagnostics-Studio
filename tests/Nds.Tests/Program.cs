@@ -43,6 +43,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("vendor dataset and topology validation", VendorAndTopologyValidation),
     ("bounded incident diagnostics queue", DiagnosticQueueBounds),
     ("traceroute and Wi-Fi diagnostic fixtures", DiagnosticProviderFixtures),
+    ("advanced tools enforce opt-in, local scope, rate, runtime and graceful fallback", AdvancedNetworkToolFixtures),
     ("explicit DNS resolver comparison over loopback", DnsComparisonFixture),
     ("incident CSV, JSON, HTML, and PDF exports", IncidentReportExports),
     ("incident scenarios, dedupe, recovery, and context", IncidentScenarios),
@@ -755,6 +756,103 @@ static async Task DiagnosticProviderFixtures()
         "Network snapshot should include local inventory and explicit Wi-Fi support state.");
 }
 
+static async Task AdvancedNetworkToolFixtures()
+{
+    var inventory = new FixtureInventory();
+    var portProbe = new FixturePortConnectionProbe((address, port) => address == "192.168.42.20" && port == 443);
+    var scanner = new AuthorizedPortScanner(inventory, portProbe);
+    var scan = await scanner.ScanAsync(new PortScanRequest("lan-fixture", ["192.168.42.20"], [22, 443], true));
+    Equal(2, scan.Observations.Count);
+    Equal(1, scan.OpenPorts.Count);
+    Equal(443, scan.OpenPorts[0].Port);
+    Equal(2, portProbe.CallCount);
+    await ThrowsAsync<InvalidOperationException>(() => scanner.ScanAsync(
+        new PortScanRequest("lan-fixture", ["192.168.42.20"], [443], false)));
+    Throws<FormatException>(() => new PortScanRequest("lan-fixture", ["203.0.113.50"], [443], true).Validate());
+    await ThrowsAsync<InvalidOperationException>(() => scanner.ScanAsync(
+        new PortScanRequest("lan-fixture", ["192.168.43.20"], [443], true)));
+    await ThrowsAsync<InvalidOperationException>(() => scanner.ScanAsync(
+        new PortScanRequest("lan-fixture", ["192.168.42.2"], [443], true)));
+    Throws<ArgumentOutOfRangeException>(() => new PortScanRequest("lan-fixture", ["192.168.42.20"],
+        Enumerable.Range(1, 33).ToArray(), true).Validate());
+    Throws<ArgumentOutOfRangeException>(() => new PortScanRequest("lan-fixture", ["192.168.42.20"], [443], true,
+        MaximumConcurrency: 9).Validate());
+    using (var cancelled = new CancellationTokenSource())
+    {
+        cancelled.Cancel();
+        await ThrowsAsync<OperationCanceledException>(() => scanner.ScanAsync(
+            new PortScanRequest("lan-fixture", ["192.168.42.20"], [443], true), cancelled.Token));
+    }
+
+    var iperfRunner = new FixtureExternalToolRunner(new ExternalToolExecution(true, 0,
+        "{\"end\":{\"sum_sent\":{\"bits_per_second\":25000000},\"sum_received\":{\"bits_per_second\":24000000}}}", string.Empty));
+    var iperf = await new Iperf3Client(iperfRunner).RunAsync(new Iperf3Request("iperf-fixture.local",
+        DurationSeconds: 3, BitrateLimitMbps: 25, UserAuthorized: true));
+    True(iperf.Succeeded, "The iPerf3 fixture did not produce a successful result.");
+    Equal<double?>(25_000_000d, iperf.SentBitsPerSecond);
+    Equal<double?>(24_000_000d, iperf.ReceivedBitsPerSecond);
+    True(iperfRunner.Arguments.Contains("--client") && iperfRunner.Arguments.Contains("iperf-fixture.local")
+        && iperfRunner.Arguments.Contains("25M") && !iperfRunner.Arguments.Contains("--server"),
+        "The iPerf3 client did not constrain itself to one capped client test.");
+    await ThrowsAsync<InvalidOperationException>(() => new Iperf3Client(iperfRunner).RunAsync(
+        new Iperf3Request("iperf-fixture.local", UserAuthorized: false)));
+    Throws<ArgumentOutOfRangeException>(() => new Iperf3Request("iperf-fixture.local", DurationSeconds: 31,
+        UserAuthorized: true).Validate());
+    Throws<ArgumentOutOfRangeException>(() => new Iperf3Request("iperf-fixture.local", BitrateLimitMbps: 101,
+        UserAuthorized: true).Validate());
+    var absent = await new Iperf3Client(new FixtureExternalToolRunner(new ExternalToolExecution(false, null,
+        string.Empty, string.Empty, "iperf3 is not installed"))).RunAsync(
+            new Iperf3Request("iperf-fixture.local", UserAuthorized: true));
+    True(!absent.Available && !absent.Succeeded && absent.Error!.Contains("not installed", StringComparison.Ordinal),
+        "An unavailable iPerf3 executable should produce a clear graceful result.");
+
+    var wifiSnapshot = WindowsNetshWifiSnapshotProvider.ParseOutput(
+        "State : connected\r\nSSID : Fixture Wi-Fi\r\nBSSID : aa:bb:cc:dd:ee:ff\r\nSignal : 84%\r\nChannel : 149");
+    var wifi = await new WifiConnectionAnalyzer(new FixtureWifiSnapshotProvider(wifiSnapshot)).AnalyzeAsync();
+    True(wifi.Assessment.Contains("strong", StringComparison.Ordinal)
+        && wifi.Assessment.Contains("does not", StringComparison.Ordinal), "Wi-Fi analysis must describe signal and its limits.");
+    var unsupportedWifi = await new WifiConnectionAnalyzer(new UnsupportedWifiSnapshotProvider()).AnalyzeAsync();
+    True(unsupportedWifi.Assessment.Contains("unavailable", StringComparison.OrdinalIgnoreCase),
+        "Wi-Fi analysis must expose unsupported platforms clearly.");
+
+    var captureDirectory = Path.Combine(Path.GetTempPath(), "nds-advanced-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(captureDirectory);
+    var capturePath = Path.Combine(captureDirectory, "fixture.etl");
+    try
+    {
+        var notElevatedRunner = new FixturePktmonRunner("Packet Monitor is stopped");
+        var notElevated = new PktmonPacketCaptureService(notElevatedRunner,
+            new FixturePacketCaptureEnvironment(isWindows: true, isElevated: false, toolPath: "pktmon.exe"));
+        True(!notElevated.CheckReadiness().Available, "Packet capture should require an already elevated process.");
+        await ThrowsAsync<InvalidOperationException>(() => notElevated.CaptureAsync(new PacketCaptureRequest(capturePath, 1, false)));
+        Equal(0, notElevatedRunner.Calls.Count);
+
+        var activeRunner = new FixturePktmonRunner("Packet Monitor is running");
+        var activeCapture = new PktmonPacketCaptureService(activeRunner,
+            new FixturePacketCaptureEnvironment(isWindows: true, isElevated: true, toolPath: "pktmon.exe"));
+        var active = await activeCapture.CaptureAsync(new PacketCaptureRequest(capturePath, 1, true));
+        True(!active.Succeeded && activeRunner.Calls.Count == 1,
+            "An existing packet capture must never be stopped or replaced by the app.");
+
+        var captureRunner = new FixturePktmonRunner("Packet Monitor is stopped", createOutputFile: true);
+        var capture = new PktmonPacketCaptureService(captureRunner,
+            new FixturePacketCaptureEnvironment(isWindows: true, isElevated: true, toolPath: "pktmon.exe"));
+        using var cancelledCapture = new CancellationTokenSource(TimeSpan.FromMilliseconds(30));
+        var cancelledResult = await capture.CaptureAsync(new PacketCaptureRequest(capturePath, 1, true), cancelledCapture.Token);
+        True(cancelledResult.Cancelled && cancelledResult.Stopped && captureRunner.Calls.Any(call => call[0] == "stop"),
+            "A cancelled capture must still issue a stop command.");
+        var start = captureRunner.Calls.Single(call => call[0] == "start");
+        True(start.Contains("--comp") && start.Contains("nics") && start.Contains("--pkt-size")
+            && start.Contains("96") && start.Contains("--file-size") && start.Contains("64"),
+            "Packet capture must remain limited to NICs, short packet snapshots and a bounded file.");
+        Throws<ArgumentOutOfRangeException>(() => new PacketCaptureRequest(capturePath, 31, true).Validate());
+    }
+    finally
+    {
+        if (Directory.Exists(captureDirectory)) Directory.Delete(captureDirectory, recursive: true);
+    }
+}
+
 static async Task DnsComparisonFixture()
 {
     using var server = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
@@ -1176,5 +1274,71 @@ sealed class TestCertificateLease(X509Certificate2 certificate, Action? cleanup)
         _disposed = true;
         Certificate.Dispose();
         cleanup?.Invoke();
+    }
+}
+
+sealed class FixturePortConnectionProbe(Func<string, int, bool> isOpen) : IPortConnectionProbe
+{
+    private int _callCount;
+    public int CallCount => Volatile.Read(ref _callCount);
+
+    public Task<bool> IsOpenAsync(IPAddress address, int port, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Interlocked.Increment(ref _callCount);
+        return Task.FromResult(isOpen(address.ToString(), port));
+    }
+}
+
+sealed class FixtureExternalToolRunner(ExternalToolExecution result) : IExternalToolRunner
+{
+    public string Executable { get; private set; } = string.Empty;
+    public IReadOnlyList<string> Arguments { get; private set; } = [];
+
+    public Task<ExternalToolExecution> RunAsync(string executable, IReadOnlyList<string> arguments,
+        TimeSpan maximumRuntime, int maximumOutputCharacters, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Executable = executable;
+        Arguments = arguments.ToArray();
+        return Task.FromResult(result);
+    }
+}
+
+sealed class FixtureWifiSnapshotProvider(WifiInterfaceSnapshot result) : IWifiSnapshotProvider
+{
+    public Task<WifiInterfaceSnapshot> CaptureAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(result);
+    }
+}
+
+sealed class FixturePacketCaptureEnvironment(bool isWindows, bool isElevated, string? toolPath) : IPacketCaptureEnvironment
+{
+    public bool IsWindows { get; } = isWindows;
+    public bool IsElevated { get; } = isElevated;
+    public string? FindPktmon() => toolPath;
+}
+
+sealed class FixturePktmonRunner(string statusOutput, bool createOutputFile = false) : IExternalToolRunner
+{
+    public List<string[]> Calls { get; } = [];
+
+    public Task<ExternalToolExecution> RunAsync(string executable, IReadOnlyList<string> arguments,
+        TimeSpan maximumRuntime, int maximumOutputCharacters, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var args = arguments.ToArray();
+        Calls.Add(args);
+        if (args[0] == "status")
+            return Task.FromResult(new ExternalToolExecution(true, 0, statusOutput, string.Empty));
+        if (args[0] == "start" && createOutputFile)
+        {
+            var fileNameIndex = Array.IndexOf(args, "--file-name");
+            if (fileNameIndex >= 0 && fileNameIndex + 1 < args.Length)
+                File.WriteAllBytes(args[fileNameIndex + 1], []);
+        }
+        return Task.FromResult(new ExternalToolExecution(true, 0, string.Empty, string.Empty));
     }
 }

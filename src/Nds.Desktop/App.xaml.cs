@@ -43,6 +43,12 @@ public partial class App : System.Windows.Application
                     services.AddSingleton<IWifiSnapshotProvider>(provider => OperatingSystem.IsWindows()
                         ? new WindowsNetshWifiSnapshotProvider(provider.GetRequiredService<IInventoryCommandRunner>())
                         : new UnsupportedWifiSnapshotProvider());
+                    services.AddSingleton<IPortConnectionProbe, TcpPortConnectionProbe>();
+                    services.AddSingleton<AuthorizedPortScanner>();
+                    services.AddSingleton<IExternalToolRunner, BoundedExternalToolRunner>();
+                    services.AddSingleton<Iperf3Client>();
+                    services.AddSingleton<IPacketCaptureEnvironment, SystemPacketCaptureEnvironment>();
+                    services.AddSingleton<PktmonPacketCaptureService>();
                     services.AddSingleton<IDiagnosticProvider, NetworkSnapshotDiagnosticProvider>();
                     services.AddSingleton<ITraceRouteExecutor, PingTtlTraceRouteExecutor>();
                     services.AddSingleton<IDiagnosticProvider, TraceRouteDiagnosticProvider>();
@@ -95,4 +101,3 @@ public partial class App : System.Windows.Application
         return Path.Combine(localData, "NetworkDiagnosticsStudio", "studio.db");
     }
 }
-

@@ -28,6 +28,8 @@ dotnet run --project src/Nds.Desktop/Nds.Desktop.csproj
 
 The desktop database defaults to `%LOCALAPPDATA%\NetworkDiagnosticsStudio\studio.db`. Use `--db <path>` to choose a test or portable database location. The optional Windows monitoring service is configured through a local JSON file and certificates in the Windows certificate store. Start with [docs/AGENTS-AND-SYNC.md](docs/AGENTS-AND-SYNC.md); its controller and agent commands require an operator-managed certificate chain and explicit agent enrollment.
 
+The dashboard's **Tools** dialog offers current Wi-Fi status, authorized private-subnet TCP checks, an optional operator-installed iPerf3 client, and a short Windows pktmon capture. Each network action needs explicit authorization; limits, privileges, and packet-data handling are documented in [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md).
+
 ## Design and security
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DESKTOP.md](docs/DESKTOP.md), [docs/DISCOVERY.md](docs/DISCOVERY.md), [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md), [docs/AGENTS-AND-SYNC.md](docs/AGENTS-AND-SYNC.md), [docs/PROBES.md](docs/PROBES.md), [docs/INCIDENTS.md](docs/INCIDENTS.md), [docs/SECURITY.md](docs/SECURITY.md), [UniFi integration limits](docs/UNIFI.md), [Hitron HT-EM4 limits](docs/HITRON.md), and the architecture decisions in [docs/adr](docs/adr/). Network scanning, packet capture, and performance testing are opt-in and scope-limited. UniFi and MoCA device details are only shown when capability checks or user configuration provide evidence.
@@ -35,4 +37,3 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DESKTOP.md](docs/DESKTOP
 ## Build outputs
 
 CI publishes unsigned Windows self-contained desktop and portable ZIP artifacts. Signing is intentionally left to an operator-owned certificate and protected release secret; unsigned builds are not represented as signed.
-
