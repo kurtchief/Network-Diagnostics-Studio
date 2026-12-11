@@ -46,7 +46,7 @@ Section "Network Diagnostics Studio" MainSection
   SectionIn RO
   SetShellVarContext current
   SetOutPath "$INSTDIR"
-  File /r "artifacts\desktop\*"
+  File /r "artifacts\desktop\*.*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   CreateDirectory "$SMPROGRAMS\Network Diagnostics Studio"

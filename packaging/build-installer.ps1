@@ -28,7 +28,8 @@ if ($null -eq $versionNode -or $versionNode.InnerText -notmatch '^\d+\.\d+\.\d+$
 
 Push-Location $repositoryRoot
 try {
-    & $NsisCompilerPath '/V2' "/DPRODUCT_VERSION=$($versionNode.InnerText)" $scriptPath
+    # NSIS normally changes its working directory to the script directory. Keep the repository root so the script's artifact paths resolve consistently.
+    & $NsisCompilerPath '/NOCD' '/V2' "/DPRODUCT_VERSION=$($versionNode.InnerText)" $scriptPath
     if ($LASTEXITCODE -ne 0) {
         throw "NSIS compiler failed with exit code $LASTEXITCODE."
     }
