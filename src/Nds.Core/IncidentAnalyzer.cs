@@ -24,7 +24,7 @@ public sealed class IncidentAnalyzer
         var endpointFailures = current.Where(s => !s.Succeeded && s.Role == TargetRole.ExternalEndpoint).ToArray();
 
         if (gatewayFailed.Length >= 2 && gatewayFailed.Select(s => s.AgentId).Distinct().Count() >= 2)
-            return Build(IncidentSegment.GatewayOrLan, .68, gatewayFailed, samples,
+            return Build(IncidentSegment.GatewayOrLan, .68, current.Where(s => !s.Succeeded).ToArray(), samples,
                 ["Independent wired agents both failed their configured gateway probes."],
                 ["Probe loss alone cannot establish a gateway hardware fault; inspect local links and routes."]);
 
