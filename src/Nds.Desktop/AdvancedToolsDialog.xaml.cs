@@ -6,6 +6,9 @@ using System.Windows.Controls;
 using Microsoft.Win32;
 using Nds.Core;
 using Nds.Diagnostics;
+using WpfButton = System.Windows.Controls.Button;
+using WpfMessageBox = System.Windows.MessageBox;
+using WpfSaveFileDialog = Microsoft.Win32.SaveFileDialog;
 
 namespace Nds.Desktop;
 
@@ -60,7 +63,7 @@ public partial class AdvancedToolsDialog : Window
 
     private void WifiRefreshButtonState(bool enabled)
     {
-        if (FindName("RefreshWifiButton") is Button button) button.IsEnabled = enabled;
+        if (FindName("RefreshWifiButton") is WpfButton button) button.IsEnabled = enabled;
     }
 
     private async void ScanPortsClick(object sender, RoutedEventArgs e)
@@ -87,7 +90,7 @@ public partial class AdvancedToolsDialog : Window
         }
 
         var prompt = $"Check up to {targets.Length} address(es) and {ports.Length} TCP port(s) on the private subnet assigned to {interfaceId}?\n\nOnly proceed for systems you are authorized to test.";
-        if (MessageBox.Show(this, prompt, "Confirm local port checks", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+        if (WpfMessageBox.Show(this, prompt, "Confirm local port checks", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
             return;
 
         ScanPortsButton.IsEnabled = false;
@@ -134,7 +137,7 @@ public partial class AdvancedToolsDialog : Window
             return;
         }
 
-        if (MessageBox.Show(this,
+        if (WpfMessageBox.Show(this,
                 $"Send one TCP test stream to {request.Server}:{request.Port}, limited to {request.BitrateLimitMbps} Mbps for at most {request.DurationSeconds} seconds? This creates real network traffic.",
                 "Confirm iPerf3 test", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
             return;
@@ -184,7 +187,7 @@ public partial class AdvancedToolsDialog : Window
             CaptureOutput.Text = "Choose a packet capture duration from 5 to 30 seconds.";
             return;
         }
-        var dialog = new SaveFileDialog
+        var dialog = new WpfSaveFileDialog
         {
             Title = "Save the packet trace",
             FileName = $"network-trace-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}.etl",
@@ -195,7 +198,7 @@ public partial class AdvancedToolsDialog : Window
             Filter = "Windows Packet Monitor trace (*.etl)|*.etl"
         };
         if (dialog.ShowDialog(this) != true) return;
-        if (MessageBox.Show(this,
+        if (WpfMessageBox.Show(this,
                 $"Start a {duration}-second NIC packet capture and save up to 64 MB to:\n{dialog.FileName}\n\nPacket snapshots can contain sensitive traffic. The app will stop only the session it starts.",
                 "Confirm packet capture", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
             return;
@@ -279,7 +282,7 @@ public partial class AdvancedToolsDialog : Window
     private static string Display(string? value) => string.IsNullOrWhiteSpace(value) ? "Not reported" : value;
     private static string FormatRate(double? value) => value is null ? "Not reported" : $"{value.Value / 1_000_000d:F1} Mbps";
     private static void ShowInfo(string message, string title) =>
-        MessageBox.Show(message, title, MessageBoxButton.OK, MessageBoxImage.Information);
+        WpfMessageBox.Show(message, title, MessageBoxButton.OK, MessageBoxImage.Information);
 
     private sealed record InterfaceOption(string Id, string Name);
 }

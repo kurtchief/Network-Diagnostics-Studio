@@ -826,6 +826,9 @@ static async Task AdvancedNetworkToolFixtures()
         True(!notElevated.CheckReadiness().Available, "Packet capture should require an already elevated process.");
         await ThrowsAsync<InvalidOperationException>(() => notElevated.CaptureAsync(new PacketCaptureRequest(capturePath, 1, false)));
         Equal(0, notElevatedRunner.Calls.Count);
+        var missingTool = new PktmonPacketCaptureService(notElevatedRunner,
+            new FixturePacketCaptureEnvironment(isWindows: true, isElevated: true, toolPath: null));
+        True(!missingTool.CheckReadiness().Available, "A missing pktmon tool should be reported as unavailable.");
 
         var activeRunner = new FixturePktmonRunner("Packet Monitor is running");
         var activeCapture = new PktmonPacketCaptureService(activeRunner,
@@ -834,11 +837,26 @@ static async Task AdvancedNetworkToolFixtures()
         True(!active.Succeeded && activeRunner.Calls.Count == 1,
             "An existing packet capture must never be stopped or replaced by the app.");
 
-        var captureRunner = new FixturePktmonRunner("Packet Monitor is stopped", createOutputFile: true);
+        var unknownRunner = new FixturePktmonRunner("Packet Monitor status could not be read");
+        var unknownCapture = new PktmonPacketCaptureService(unknownRunner,
+            new FixturePacketCaptureEnvironment(isWindows: true, isElevated: true, toolPath: "pktmon.exe"));
+        True(!(await unknownCapture.CaptureAsync(new PacketCaptureRequest(capturePath, 1, true))).Succeeded
+            && unknownRunner.Calls.Count == 1, "Unrecognized pktmon state must fail closed.");
+
+        var successRunner = new FixturePktmonRunner("Packet Monitor is not running", createOutputFile: true);
+        var successCapture = new PktmonPacketCaptureService(successRunner,
+            new FixturePacketCaptureEnvironment(isWindows: true, isElevated: true, toolPath: "pktmon.exe"));
+        var successPath = Path.Combine(captureDirectory, "success.etl");
+        var success = await successCapture.CaptureAsync(new PacketCaptureRequest(successPath, 1, true));
+        True(success.Succeeded && success.Stopped && File.Exists(successPath),
+            "A bounded packet capture should return its output path and stopped state.");
+
+        using var captureCancellation = new CancellationTokenSource();
+        var captureRunner = new FixturePktmonRunner("Packet Monitor is stopped", createOutputFile: true,
+            onStart: captureCancellation.Cancel);
         var capture = new PktmonPacketCaptureService(captureRunner,
             new FixturePacketCaptureEnvironment(isWindows: true, isElevated: true, toolPath: "pktmon.exe"));
-        using var cancelledCapture = new CancellationTokenSource(TimeSpan.FromMilliseconds(30));
-        var cancelledResult = await capture.CaptureAsync(new PacketCaptureRequest(capturePath, 1, true), cancelledCapture.Token);
+        var cancelledResult = await capture.CaptureAsync(new PacketCaptureRequest(capturePath, 1, true), captureCancellation.Token);
         True(cancelledResult.Cancelled && cancelledResult.Stopped && captureRunner.Calls.Any(call => call[0] == "stop"),
             "A cancelled capture must still issue a stop command.");
         var start = captureRunner.Calls.Single(call => call[0] == "start");
@@ -1321,7 +1339,7 @@ sealed class FixturePacketCaptureEnvironment(bool isWindows, bool isElevated, st
     public string? FindPktmon() => toolPath;
 }
 
-sealed class FixturePktmonRunner(string statusOutput, bool createOutputFile = false) : IExternalToolRunner
+sealed class FixturePktmonRunner(string statusOutput, bool createOutputFile = false, Action? onStart = null) : IExternalToolRunner
 {
     public List<string[]> Calls { get; } = [];
 
@@ -1338,6 +1356,7 @@ sealed class FixturePktmonRunner(string statusOutput, bool createOutputFile = fa
             var fileNameIndex = Array.IndexOf(args, "--file-name");
             if (fileNameIndex >= 0 && fileNameIndex + 1 < args.Length)
                 File.WriteAllBytes(args[fileNameIndex + 1], []);
+            onStart?.Invoke();
         }
         return Task.FromResult(new ExternalToolExecution(true, 0, string.Empty, string.Empty));
     }

@@ -251,14 +251,16 @@ public sealed class Iperf3Client(IExternalToolRunner runner)
         try
         {
             using var document = JsonDocument.Parse(execution.StandardOutput, new JsonDocumentOptions { MaxDepth = 32 });
-            if (!document.RootElement.TryGetProperty("end", out var end)) throw new JsonException("The result has no end summary.");
+            if (document.RootElement.ValueKind != JsonValueKind.Object
+                || !document.RootElement.TryGetProperty("end", out var end)
+                || end.ValueKind != JsonValueKind.Object) throw new JsonException("The result has no end summary.");
             var sent = ReadRate(end, "sum_sent") ?? ReadRate(end, "sum");
             var received = ReadRate(end, "sum_received") ?? ReadRate(end, "sum");
             if (sent is null && received is null) throw new JsonException("The result has no throughput summary.");
             return new Iperf3Result(true, true, DateTimeOffset.UtcNow, request.Server, request.Port,
                 request.DurationSeconds, sent, received, null);
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return new Iperf3Result(true, false, DateTimeOffset.UtcNow, request.Server, request.Port,
                 request.DurationSeconds, null, null, "iPerf3 returned an unsupported or malformed JSON result.");
@@ -267,7 +269,8 @@ public sealed class Iperf3Client(IExternalToolRunner runner)
 
     private static double? ReadRate(JsonElement parent, string property)
     {
-        if (!parent.TryGetProperty(property, out var value) || !value.TryGetProperty("bits_per_second", out var rate)
+        if (!parent.TryGetProperty(property, out var value) || value.ValueKind != JsonValueKind.Object
+            || !value.TryGetProperty("bits_per_second", out var rate)
             || !rate.TryGetDouble(out var number) || !double.IsFinite(number) || number < 0) return null;
         return number;
     }
@@ -382,10 +385,12 @@ public sealed class PktmonPacketCaptureService(IExternalToolRunner runner, IPack
         if (!status.Started || status.ExitCode != 0)
             return new PacketCaptureResult(true, false, false, false, startedAt, request.OutputPath,
                 status.Error ?? "Could not read Packet Monitor state; capture was not started.");
-        if (Regex.IsMatch(status.StandardOutput, @"\b(running|active)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+        var statusText = status.StandardOutput;
+        var stoppedStatus = Regex.IsMatch(statusText, @"\b(stopped|inactive|not\s+running)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        if (!stoppedStatus && Regex.IsMatch(statusText, @"\b(running|active)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
             return new PacketCaptureResult(true, false, false, false, startedAt, request.OutputPath,
                 "Another Packet Monitor session is already active. Stop or coordinate with its owner before starting a new capture.");
-        if (!Regex.IsMatch(status.StandardOutput, @"\b(stopped|inactive|not running)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+        if (!stoppedStatus)
             return new PacketCaptureResult(true, false, false, false, startedAt, request.OutputPath,
                 "Packet Monitor state was not recognizable; capture was not started to avoid interfering with another session.");
 
@@ -399,18 +404,20 @@ public sealed class PktmonPacketCaptureService(IExternalToolRunner runner, IPack
 
         var cancelled = false;
         string? error = null;
+        var stopConfirmed = false;
         try { await Task.Delay(TimeSpan.FromSeconds(request.DurationSeconds), cancellationToken).ConfigureAwait(false); }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { cancelled = true; }
         finally
         {
             var stop = await runner.RunAsync(executable, ["stop"], TimeSpan.FromSeconds(8), 16_384, CancellationToken.None).ConfigureAwait(false);
-            if (!stop.Started || stop.ExitCode != 0)
+            stopConfirmed = stop.Started && stop.ExitCode == 0;
+            if (!stopConfirmed)
                 error = LimitError(stop.Error ?? stop.StandardError, "Packet Monitor did not confirm that capture stopped. Check pktmon status before another capture.");
         }
 
         var outputExists = File.Exists(request.OutputPath);
         if (!outputExists && error is null) error = "Packet Monitor stopped, but the selected ETL output file was not found.";
-        return new PacketCaptureResult(true, error is null && outputExists, error is null, cancelled, startedAt,
+        return new PacketCaptureResult(true, stopConfirmed && outputExists, stopConfirmed, cancelled, startedAt,
             request.OutputPath, error);
     }
 
